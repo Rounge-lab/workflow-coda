@@ -59,12 +59,12 @@ def _states(
     values: list[str],
     child: dict[str, JsonValue],
 ) -> dict[str, JsonValue]:
-    """One declared states axis containing one template child."""
-    axis: list[JsonValue] = list(values)
+    """Explicit test bindings with identical labels and tokens."""
+    axis: list[JsonValue] = [{"value": value, "token": value} for value in values]
     return {
         "type": "states",
         "dimension": dimension,
-        "values": axis,
+        "axis": axis,
         "children": [child],
     }
 

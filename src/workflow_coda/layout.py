@@ -72,17 +72,24 @@ from pydantic_core import ErrorDetails
 
 from .artifact_store import JsonValue
 from .components import COMPONENT_ID_PATTERN
+from .manifest import DimensionAxis
 from .text import DIMENSION_NAME_RE, has_visible_text
 from .theme import ThemeToken
 
-LayoutSchemaVersion = Literal["0.4.0"]
+LayoutSchemaVersion = Literal["0.5.0"]
 """The layout contract's own version.
 
 An axis entirely distinct from manifest schema versions: the manifest
 version gate plugins, the layout version versions the layout file
 format itself.  The two are never compared.
 
-Version 0.4.0 changes theme from a single selection to a light/dark
+Version 0.5.0 makes omitted states axes resolve through the manifest's
+named dimension catalog. Explicit axes use 'axis:' with value/token
+entries; the former string-valued 'values:' field is removed.
+States placeholders default to the address token, with '.token' and
+'.value' selecting the token and original value explicitly.
+
+Version 0.4.0 changed theme from a single selection to a light/dark
 mapping. Both selections are required when declared; omission uses
 the default pair. Report rendering now follows browser preference
 unless explicitly selected at read time.
@@ -96,7 +103,7 @@ row, grid, card, diagnostics, and states nodes).  The loader teaches
 the migration for 0.1.0 and 0.2.0 files.
 """
 
-LAYOUT_SCHEMA_VERSION: Final[str] = "0.4.0"
+LAYOUT_SCHEMA_VERSION: Final[str] = "0.5.0"
 """The layout contract version this framework reads — the axis's single
 source of truth.  The loader's version gate and the layout factories
 read this constant; ``LayoutSchemaVersion`` beside it is the
@@ -244,18 +251,12 @@ class ComponentPlacement(BaseModel):
     each carry their own heading.  Absent means inherit."""
 
     parameters: dict[str, JsonValue] = {}
-    """Component-owned transport.
-
-    Outside states, values pass to the component's render call as
-    written. Inside states, the builder first substitutes placeholders
-    in parameter keys and string leaves, recursively, using raw axis
-    values verbatim. Valid artifact variables in string-valued
-    ``core.markdown.text`` remain opaque to that expansion.
-
-    The framework does not interpret the component's parameter
-    vocabulary; each plugin reads and validates its own keys. Values
-    must be JSON-compatible — YAML's richer types (dates, sets, binary)
-    are rejected with an error naming the field."""
+    """Outside states, values pass to the component's render call as
+    written. Inside states, the builder substitutes placeholders in
+    parameter keys and string leaves recursively. Bare placeholders
+    and '.token' select address tokens; '.value' selects original values.
+    Valid artifact variables in string-valued 'core.markdown.text'
+    remain opaque to that expansion."""
 
     on_missing: MissingPolicy | None = None
     """Per-placement override of the layout-level ``on_missing``; not
@@ -411,30 +412,22 @@ half can offer its selector by it without re-reading the layout."""
 
 
 class StatesNode(BaseModel):
-    """``type: states`` — one dimension's family, expanded per value.
+    """``type: states`` — one dimension's family, expanded per entry.
 
-    The composition grammar's repetition node: a *dimension* — a
-    placeholder name like ``batch`` or ``sample_id`` — and the
-    children expanded once per value of the dimension's *axis*.  The
-    axis is declared (``values``, order as written) or derived at
-    build time from the manifest's artifact types, in declaration
-    order; ``values`` absent means derived, and a single door carries
-    no contradiction to teach.
+    ``dimension`` names the placeholder binding. Omitted ``axis``
+    selects that dimension's manifest catalog; explicit ``axis``
+    supplies ordered value/token entries using the same shape.
 
-    ``kind`` states what the values are, and the framework never
-    guesses it: ``categorical`` (the default) — the values are peers,
-    and no position means anything; ``ordered`` — the axis order is a
-    sequence.  ``["1", "2", "3"]`` are three labels that look like
-    numbers unless the author declares ``ordered``.
+    ``kind`` declares categorical peers or an ordered sequence.
+    Neither numeric-looking labels nor the word "axis" infer ordering.
 
-    Children are the family's template: every free string may carry
-    the ``{dimension}`` placeholder — titles, parameter keys and
-    values — and the build substitutes the value verbatim.  A
-    placement's ``id`` refuses the placeholder: an id addresses a
-    component, and plugins declare no per-state components.  Nodes
-    nest — a states node may sit in any composition, and its children
-    may compose further, including another states node over a
-    different dimension.
+    Children are the family's template. ``{sample}`` and
+    ``{sample.token}`` substitute the address token;
+    ``{sample.value}`` substitutes the original source value.
+    Panel labels always use original values.
+
+    Placement ids address components and cannot contain placeholders.
+    Nodes nest through the ordinary composition grammar.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -450,35 +443,21 @@ class StatesNode(BaseModel):
     framework refuses to guess whether ``["1", "2", "3"]`` are labels
     or a sequence."""
 
-    values: tuple[VisibleText, ...] | None = None
-    """The declared axis, order as written: non-empty, unique values.
-    Absent means *derived* — the build collects the axis from the
-    manifest's artifact types, in declaration order."""
+    axis: DimensionAxis | None = None
+    """Optional explicit axis, in presentation order.
+
+    Entries carry original 'value' labels and replacement 'token'
+    fragments, using the manifest catalog's shape and uniqueness laws.
+    Omission selects the manifest dimension named by 'dimension'.
+
+    When that dimension exists in the manifest, explicit entries must
+    match its recorded bindings; a subset and different presentation
+    order are allowed. When absent, an explicit axis is layout-owned.
+    Binding agreement belongs to the builder.
+    """
 
     children: tuple[LayoutNode, ...] = Field(min_length=1)
     """The family's template, expanded once per axis value."""
-
-    @model_validator(mode="after")
-    def _declared_axis_laws(self) -> Self:
-        """The declared door's own teachings: an empty axis is a
-        contradiction (omit ``values`` to derive), and a duplicate
-        value would render one state twice."""
-        if self.values is not None:
-            if not self.values:
-                raise ValueError(
-                    "a states node's 'values' must name at least one "
-                    "state — an empty axis renders nothing; omit "
-                    "'values' to derive the axis from the manifest"
-                )
-            seen: set[str] = set()
-            for value in self.values:
-                if value in seen:
-                    raise ValueError(
-                        f"a states node's 'values' names {value!r} twice "
-                        "— states are unique; remove the duplicate"
-                    )
-                seen.add(value)
-        return self
 
 
 _NODE_TYPES: Final[tuple[str, ...]] = ("row", "grid", "card", "diagnostics", "states")

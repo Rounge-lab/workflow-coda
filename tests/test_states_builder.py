@@ -48,6 +48,11 @@ from workflow_coda.report import (
 )
 
 
+def _axis(*values: str) -> list[JsonValue]:
+    """Explicit test bindings with identical labels and tokens."""
+    return [{"value": value, "token": value} for value in values]
+
+
 def _entry() -> ComponentEntry:
     """A healthy, hashable document leaf."""
     return ComponentEntry(
@@ -110,12 +115,14 @@ def _build(
     render: ComponentRenderer = _ok_render,
     css: str | None = None,
     js: str | None = None,
+    dimensions: dict[str, JsonValue] | None = None,
     **policies: JsonValue,
 ) -> ReportDocument:
     """Build through real files and loaders with a fixed plugin.
 
     Artifact files are deliberately absent: these renderers consume no
-    artifacts, and axis derivation reads declarations, not availability.
+    artifacts. Catalog membership describes declarations, not file
+    availability.
     """
     artifacts = [
         make_artifact_payload(
@@ -125,9 +132,11 @@ def _build(
         )
         for index, artifact_type in enumerate(artifact_types)
     ]
-    manifest_path = write_manifest_file(
-        tmp_path, make_manifest_payload(artifacts=artifacts)
-    )
+    manifest_payload = make_manifest_payload(artifacts=artifacts)
+    if dimensions is not None:
+        manifest_payload["dimensions"] = dimensions
+
+    manifest_path = write_manifest_file(tmp_path, manifest_payload)
     store = ArtifactStore.from_manifest_file(manifest_path)
     payload = make_layout_payload(
         tabs=[{"title": "States", "components": [node]}],
@@ -249,7 +258,7 @@ def test_declared_axis_order_and_kind_override_manifest_derivation(
 ) -> None:
     document = _build(
         tmp_path,
-        _states(values=["B", "A"], kind="ordered"),
+        _states(axis=_axis("B", "A"), kind="ordered"),
         artifact_types=("org.example.unrelated",),
     )
     entry = _only_states(document)
@@ -261,49 +270,63 @@ def test_declared_axis_order_and_kind_override_manifest_derivation(
     )
 
 
-def test_derived_axis_follows_manifest_declaration_order_without_reading_files(
-    tmp_path: Path,
-) -> None:
-    # Manifest types are unique by validation. Do not bypass that law
-    # to construct duplicate declarations solely for a dedup fixture.
-    types = ("org.example.zeta", "org.example.alpha", "org.example.middle")
-    document = _build(tmp_path, _states(), artifact_types=types)
-    assert [panel.value for panel in _only_states(document).panels] == list(types)
-    assert not any(tmp_path.glob("artifact-*.txt"))
-
-
-def test_empty_derived_axis_collapses_upward_with_an_informational_note(
+def test_catalog_axis_preserves_order_and_original_labels_without_reading_files(
     tmp_path: Path,
 ) -> None:
     document = _build(
         tmp_path,
-        {
-            "type": "row",
-            "children": [
-                {
-                    "type": "card",
-                    "children": [
-                        {"type": "grid", "split": [1, 1], "children": [_states()]}
-                    ],
-                }
-            ],
+        _states(children=[_placement(title="QC {batch}")]),
+        dimensions={
+            "batch": [
+                {"value": "Batch Z", "token": "z"},
+                {"value": "Batch A", "token": "a"},
+                {"value": "Batch M", "token": "m"},
+            ]
         },
+        artifact_types=("org.example.unrelated",),
     )
-    assert document.tabs == ()
-    assert [note.kind for note in document.diagnostics] == [
-        DiagnosticKind.DEFAULT_THEME,
-        DiagnosticKind.LOGO_OMITTED,
-        DiagnosticKind.FAVICON_OMITTED,
-        DiagnosticKind.STATES_EMPTY,
+    entry = _only_states(document)
+    assert [panel.value for panel in entry.panels] == [
+        "Batch Z",
+        "Batch A",
+        "Batch M",
     ]
-    note = document.diagnostics[-1]
-    assert note.subject == "batch"
-    assert note.kind.is_problem is False
-    assert note.message == (
-        "states node omitted: its dimension 'batch' derives an empty axis — the "
-        "manifest declares no artifacts to derive one from; declare artifacts "
-        "in the manifest, or name the axis with 'values:' on the states node"
-    )
+    assert [_only_component(panel).title for panel in entry.panels] == [
+        "QC z",
+        "QC a",
+        "QC m",
+    ]
+    assert not any(tmp_path.glob("artifact-*.txt"))
+
+
+def test_missing_catalog_dimension_fails_even_when_artifacts_are_declared(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(
+        LayoutError,
+        match=re.escape(
+            "states dimension 'batch' is absent from the manifest's dimension catalog"
+        ),
+    ):
+        _build(
+            tmp_path,
+            {
+                "type": "row",
+                "children": [
+                    {
+                        "type": "card",
+                        "children": [
+                            {
+                                "type": "grid",
+                                "split": [1, 1],
+                                "children": [_states()],
+                            }
+                        ],
+                    }
+                ],
+            },
+            artifact_types=("org.example.unrelated",),
+        )
 
 
 def test_expansion_preserves_raws_and_substitutes_every_parameter_string_leaf(
@@ -322,7 +345,7 @@ def test_expansion_preserves_raws_and_substitutes_every_parameter_string_leaf(
     document = _build(
         tmp_path,
         _states(
-            values=[" Run A ", "run-a"],
+            axis=_axis(" Run A ", "run-a"),
             children=[
                 {
                     "type": "card",
@@ -381,7 +404,7 @@ def test_nested_values_take_outer_substitution_before_inner_expansion(
     document = _build(
         tmp_path,
         _states(
-            values=["B", "A"],
+            axis=_axis("B", "A"),
             children=[
                 {
                     "type": "row",
@@ -389,7 +412,7 @@ def test_nested_values_take_outer_substitution_before_inner_expansion(
                         _states(
                             dimension="sample",
                             kind="ordered",
-                            values=["{batch}-s2", "{batch}-s1"],
+                            axis=_axis("{batch}-s2", "{batch}-s1"),
                             children=[_placement(title="QC {batch} / {sample}")],
                         )
                     ],
@@ -419,10 +442,10 @@ def test_outer_round_wins_when_inner_dimension_shadows_it(tmp_path: Path) -> Non
     document = _build(
         tmp_path,
         _states(
-            values=["outer"],
+            axis=_axis("outer"),
             children=[
                 _states(
-                    values=["inner-2", "inner-1"],
+                    axis=_axis("inner-2", "inner-1"),
                     children=[_placement(title="QC {batch}")],
                 )
             ],
@@ -445,7 +468,7 @@ def test_expansion_errors_name_layout_and_chain_spec_error(
     with pytest.raises(LayoutError) as excinfo:
         _build(
             tmp_path,
-            _states(values=["A"], children=[_placement(title=title)]),
+            _states(axis=_axis("A"), children=[_placement(title=title)]),
         )
     error = excinfo.value
     path = tmp_path / "states.yaml"
@@ -463,7 +486,7 @@ def test_expansion_errors_name_layout_and_chain_spec_error(
 
 def _selective_states(mode: str = "unavailable") -> dict[str, JsonValue]:
     return _states(
-        values=["drop", "keep"],
+        axis=_axis("drop", "keep"),
         children=[_placement(parameters={"label": "{batch}", "mode": mode})],
     )
 
@@ -515,7 +538,7 @@ def test_all_unavailable_panels_collapse_states_and_parent_grid(
     tmp_path: Path,
 ) -> None:
     node = _selective_states()
-    node["values"] = ["drop"]
+    node["axis"] = _axis("drop")
     document = _build(
         tmp_path,
         {"type": "grid", "split": [1, 1], "children": [node]},
@@ -539,7 +562,7 @@ def test_missing_components_collapse_each_panel_under_notice(tmp_path: Path) -> 
     document = _build(
         tmp_path,
         _states(
-            values=["B", "A"],
+            axis=_axis("B", "A"),
             children=[{"id": "missing.quality"}],
         ),
         on_missing="notice",
@@ -612,7 +635,7 @@ def test_chrome_collects_once_after_a_degraded_state_then_a_healthy_state(
 
 def test_degraded_only_states_contribute_no_plugin_chrome(tmp_path: Path) -> None:
     node = _selective_states("bug")
-    node["values"] = ["drop"]
+    node["axis"] = _axis("drop")
     document = _build(
         tmp_path,
         node,
@@ -641,7 +664,7 @@ def test_states_rejects_expanded_parameter_key_collisions(
         _build(
             tmp_path,
             _states(
-                values=["A"],
+                axis=_axis("A"),
                 children=[_placement(parameters=parameters)],
             ),
         )

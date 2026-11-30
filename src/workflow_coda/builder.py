@@ -28,16 +28,12 @@ one report document.
    *gated* plugins and apply the ``on_missing`` policy (layout-level
    default, per-placement override); render the resolved ones; and
    compose row, grid, card, and states nodes around their walked
-   children.  A diagnostics node becomes its marker entry.  A states
-   node expands its template once per axis value — the declared
-   ``values``, or the axis derived from the manifest's artifact
-   types — substituting the value into every free string leaf
-   before the walk descends, so the document holds every state's
-   content and no states placeholder survives it. Valid markdown
-   variables in string-valued ``core.markdown.text`` remain opaque
-   during expansion; the component resolves them from its artifact.
-   Compositions whose children all resolve away collapse, and so do
-   tabs left with no nodes — the diagnostics already explain why.
+   children.  A diagnostics node becomes its marker entry.
+   A states node expands its template once per binding from its named
+   manifest dimension or explicit structured axis. Address tokens
+   substitute into bare placeholders; original values label panels.
+   Expansion happens before the walk descends, so the document holds
+   every state's content and no states placeholder survives it.
 6. Catch plugin bugs per component and collect them as ``failed``
    entries plus diagnostics; the build itself only fails on
    authoring and environment problems.
@@ -49,6 +45,8 @@ resolved, registry-free, ready for the rendering layer.
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+
+from pydantic import TypeAdapter, ValidationError
 
 from .artifact_store import ArtifactStore, JsonValue
 from .assets import embed_asset, embed_inline_svg
@@ -70,7 +68,7 @@ from .layout import (
     UnavailablePolicy,
 )
 from .layout_loader import load_layout
-from .manifest import ManifestSchemaVersion
+from .manifest import DimensionAxis, DimensionValue, ManifestSchemaVersion
 from .plugins import ReportPlugin
 from .registry import PluginRegistry
 from .report import (
@@ -104,6 +102,8 @@ from .verification.expansion import (
     expand_template,
     substitute_raw,
 )
+
+_DIMENSION_AXIS_CHECK: TypeAdapter[DimensionAxis] = TypeAdapter(DimensionAxis)
 
 
 def _resolve_theme(layout_path: Path, declared: str) -> Theme:
@@ -484,14 +484,62 @@ def _resolve_placement(
     return None
 
 
-def _states_axis(state: _WalkState, node: StatesNode) -> tuple[str, ...]:
-    """The node's axis: the declared ``values`` as written, or — the
-    derived door — the manifest's distinct artifact types, in
-    declaration order."""
-    if node.values is not None:
-        return tuple(node.values)
-    artifacts = state.context.store.manifest.artifacts
-    return tuple(dict.fromkeys(artifact.type for artifact in artifacts))
+def _states_axis(state: _WalkState, node: StatesNode) -> DimensionAxis:
+    """Resolve the named catalog axis or validate an explicit override.
+
+    Catalog order is preserved unless the layout supplies an explicit
+    subset/order. Explicit bindings for catalog-backed dimensions must
+    match the producer's recorded value/token pairs.
+    """
+    catalog = state.context.store.manifest.dimensions
+
+    if node.axis is None:
+        if node.dimension not in catalog:
+            available = ", ".join(catalog) or "none"
+            raise LayoutError(
+                f"{state.layout_path}: states dimension "
+                f"{node.dimension!r} is absent from the manifest's "
+                f"dimension catalog (available: {available}) — "
+                "name a declared dimension, or supply an explicit "
+                "'axis:' containing 'value:' and 'token:' entries"
+            )
+        return catalog[node.dimension]
+
+    # model_copy during nested expansion skips validation. Revalidate
+    # here so expansion cannot introduce duplicate values or tokens.
+
+    try:
+        axis = _DIMENSION_AXIS_CHECK.validate_python(node.axis)
+    except ValidationError as e:
+        raise LayoutError(
+            f"{state.layout_path}: states dimension "
+            f"{node.dimension!r} has an invalid expanded axis: {e}"
+        ) from e
+
+    if node.dimension not in catalog:
+        return axis
+
+    declared = {entry.value: entry.token for entry in catalog[node.dimension]}
+    problems: list[str] = []
+    for entry in axis:
+        if entry.value not in declared:
+            problems.append(f"value {entry.value!r} is not declared in the catalog")
+        elif entry.token != declared[entry.value]:
+            problems.append(
+                f"value {entry.value!r} uses token {entry.token!r}, "
+                f"but the catalog records {declared[entry.value]!r}"
+            )
+
+    if problems:
+        raise LayoutError(
+            f"{state.layout_path}: states dimension "
+            f"{node.dimension!r} conflicts with the manifest catalog:\n"
+            + "\n".join(f"  - {problem}" for problem in problems)
+            + "\nexplicit axes may select and reorder catalog entries, "
+            "but must preserve their recorded value/token bindings"
+        )
+
+    return axis
 
 
 def _pending_dimensions(node: LayoutNode) -> tuple[str, ...]:
@@ -649,25 +697,43 @@ def _expand_states_node(
     bound: tuple[str, ...],
     path: Path,
 ) -> StatesNode:
-    """One substitution round over a nested states node: its declared
-    values take the round's value too — the one-law ruling, an outer
-    placeholder in a nested axis substitutes in the outer round —
-    and its children recurse.  The structural fields — ``dimension``
-    and ``kind`` — ride untouched.
+    """Expand both fields of nested explicit axis entries.
+
+    Structural fields remain unchanged. Axis uniqueness and catalog
+    agreement are checked when the expanded node resolves its axis.
     """
-    values = (
+    axis = (
         tuple(
-            expand_template(value, dimension=dimension, raw=raw, path=path, scope=bound)
-            for value in node.values
+            DimensionValue(
+                value=expand_template(
+                    entry.value,
+                    dimension=dimension,
+                    raw=raw,
+                    path=path,
+                    scope=bound,
+                ),
+                token=expand_template(
+                    entry.token,
+                    dimension=dimension,
+                    raw=raw,
+                    path=path,
+                    scope=bound,
+                ),
+            )
+            for entry in node.axis
         )
-        if node.values is not None
+        if node.axis is not None
         else None
     )
     return node.model_copy(
         update={
-            "values": values,
+            "axis": axis,
             "children": _expand_all(
-                node.children, dimension=dimension, raw=raw, bound=bound, path=path
+                node.children,
+                dimension=dimension,
+                raw=raw,
+                bound=bound,
+                path=path,
             ),
         }
     )
@@ -687,7 +753,7 @@ def _expand_node(
     The decided architecture, one round per states node: this round
     substitutes exactly its own dimension across the whole subtree
     — placement titles, parameter keys and values, card titles,
-    and nested states nodes' declared values included — while
+    and nested states nodes' explicit axis entries included — while
     placeholders naming a dimension in *bound* pass through
     untouched, because their owning node's round substitutes them
     when the walk reaches it. Valid markdown variables in
@@ -695,14 +761,6 @@ def _expand_node(
     Nesting resolves by round order, and a shadowed dimension means
     the outer round wins: its round has already replaced every
     occurrence before the inner node's round runs.
-
-    The structural fields ride untouched — placement ``id`` refuses
-    placeholders at load, policies are enums, splits are numbers,
-    and a states node's ``dimension`` cannot carry braces by its
-    own grammar.  The copy is built with ``model_copy``, which
-    skips the models' validators — safe by construction: an axis
-    value is visible text, so substituting it keeps every
-    visible-text field visible.
     """
     if isinstance(node, ComponentPlacement):
         return _expand_placement(
@@ -743,43 +801,20 @@ def _expand_node(
 def _walk_states(
     state: _WalkState, node: StatesNode, scope_prefix: tuple[str, ...]
 ) -> StatesEntry | None:
-    """Walk one states node: expand its children once per axis value.
+    """Expand one panel per resolved value/token binding.
 
-    The axis is :func:`_states_axis`'s — declared values as written,
-    or the manifest's distinct artifact types.  A derived-empty axis
-    is a build-time fact, not a load-time contradiction: the node
-    collapses and an informational diagnostic names the two ways to
-    give it values.
+    Bare placeholders currently substitute the address token.
+    Panel labels retain the original value. Missing catalog dimensions,
+    invalid expanded axes, and conflicting explicit bindings fail under
+    the layout-error family.
 
-    Per value, every child takes one substitution round — the
-    round's value substituted into every free string leaf, with the
-    dimensions inner states nodes will bind passed through for
-    their own rounds — and the substituted copy walks like any
-    other node, under the layout-error family: the expansion
-    teachings (a malformed or unbindable placeholder) wrap as
-    :class:`LayoutError`, the authoring family.  A value whose
-    children all collapse drops its panel; a node whose every panel
-    dropped collapses too — the ledger already explains why.
+    Panels whose children all collapse are omitted; a states node with
+    no surviving panels collapses too.
     """
     axis = _states_axis(state, node)
-    if not axis:
-        state.diagnostics.append(
-            Diagnostic(
-                kind=DiagnosticKind.STATES_EMPTY,
-                subject=node.dimension,
-                message=(
-                    f"states node omitted: its dimension "
-                    f"{node.dimension!r} derives an empty axis — the "
-                    "manifest declares no artifacts to derive one "
-                    "from; declare artifacts in the manifest, or name "
-                    "the axis with 'values:' on the states node"
-                ),
-            )
-        )
-        return None
     scope = scope_prefix + (node.dimension,)
     panels: list[StatePanel] = []
-    for raw in axis:
+    for binding in axis:
         children: list[DocumentNode] = []
         for child in node.children:
             bound = scope + _pending_dimensions(child)
@@ -787,7 +822,7 @@ def _walk_states(
                 expanded = _expand_node(
                     child,
                     dimension=node.dimension,
-                    raw=raw,
+                    raw=binding.token,
                     bound=bound,
                     path=state.layout_path,
                 )
@@ -801,7 +836,7 @@ def _walk_states(
             if walked is not None:
                 children.append(walked)
         if children:
-            panels.append(StatePanel(value=raw, children=tuple(children)))
+            panels.append(StatePanel(value=binding.value, children=tuple(children)))
     if not panels:
         return None
     return StatesEntry(dimension=node.dimension, kind=node.kind, panels=tuple(panels))

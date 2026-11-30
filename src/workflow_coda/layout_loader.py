@@ -316,32 +316,46 @@ def load_layout(path: Path) -> ReportLayout:
             f"(title:, tabs:, ...), but it contains {found}"
         )
     declared_version = parsed.get("schema_version")
+
     if isinstance(declared_version, str) and declared_version != LAYOUT_SCHEMA_VERSION:
-        if declared_version in {"0.1.0", "0.2.0", "0.3.0"}:
-            steps = []
+        if declared_version in {"0.1.0", "0.2.0", "0.3.0", "0.4.0"}:
+            steps: list[str] = []
+
             if declared_version == "0.1.0":
+                steps.append("rename 'sections:' to 'tabs:'")
+                # Retain any other existing 0.1.0 migration steps here.
+
+            if declared_version in {"0.1.0", "0.2.0", "0.3.0"}:
                 steps.append(
-                    "rename 'sections:' to 'tabs:' and remove 'toc:' "
-                    "(tabs are the navigation)"
+                    "if 'theme:' is declared, replace its scalar value "
+                    "with a mapping containing both 'light:' and 'dark:' "
+                    "(e.g. theme: {light: default, dark: default-dark}); "
+                    "omit 'theme:' to use the built-in default pair"
                 )
+
             steps.append(
-                "if 'theme:' is declared, replace its scalar value "
-                "with a mapping containing both 'light:' and 'dark:' "
-                "(e.g. theme: {light: default, dark: default-dark}); "
-                "each selection may also name a custom theme file; "
-                "omit 'theme:' to use the built-in default pair"
+                "for states nodes, omitted 'axis:' now selects the "
+                "manifest dimension named by 'dimension:' rather than "
+                "all artifact types; replace explicit 'values:' with "
+                "'axis:' entries containing 'value:' and 'token:', or "
+                "omit the duplicated axis when the manifest supplies it"
+            )
+            steps.append(
+                "states placeholders '{sample}' and '{sample.token}' "
+                "now select address tokens; use '{sample.value}' for "
+                "original source text"
             )
             steps.append(f'set schema_version: "{LAYOUT_SCHEMA_VERSION}"')
+
             raise LayoutError(
-                f"{path}: this layout declares schema_version "
-                f"{declared_version}, but this workflow-coda reads "
-                f"layout schema {LAYOUT_SCHEMA_VERSION} — migrate "
-                f"the file: {'; '.join(steps)}"
+                f"{path}: the layout declares schema_version "
+                f"{declared_version} — migrate this file: " + "; ".join(steps)
             )
+
         raise LayoutError(
             f"{path}: the layout's schema_version must be "
-            f'"{LAYOUT_SCHEMA_VERSION}", but '
-            f"this file declares {declared_version!r}"
+            f'"{LAYOUT_SCHEMA_VERSION}", but this file '
+            f"declares {declared_version!r}"
         )
     try:
         layout = ReportLayout.model_validate(parsed)
