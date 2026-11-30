@@ -24,7 +24,7 @@
     <img src="https://github.com/Rounge-lab/workflow-coda/actions/workflows/ci.yml/badge.svg"
          alt="CI status">
   </a>
-  <a href="https://workflow-coda.readthedocs.io/en/latest/">
+  <a href="https://workflow-coda.readthedocs.io/latest/#">
     <img src="https://readthedocs.org/projects/workflow-coda/badge/?version=latest"
          alt="Documentation status">
   </a>
