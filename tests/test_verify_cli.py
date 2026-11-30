@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+import yaml
 
 from workflow_coda.cli import main
 from workflow_coda.manifest import (
@@ -340,7 +341,7 @@ def test_run_id_mismatch_teaches(
     assert "one run" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("old_version", ["0.2.0", "0.3.0"])
+@pytest.mark.parametrize("old_version", ["0.2.0", "0.3.0", "0.4.0"])
 def test_old_schema_manifest_teaches_regeneration(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -1804,3 +1805,219 @@ artifacts:
             "status": "ok",
             "keys_checked": ["depth"],
         }
+
+
+def _write_family_spec(
+    tmp_path: Path,
+    values: list[str],
+    *,
+    prefix: str = "stats",
+) -> Path:
+    return _write_spec(
+        tmp_path,
+        yaml.safe_dump(
+            {
+                "producer": {
+                    "name": "fungifunk-pipeline",
+                    "version": "1.3",
+                },
+                "artifacts": [
+                    {
+                        "for_each": {
+                            "dimension": "sample",
+                            "values": values,
+                        },
+                        "sanitize": True,
+                        "file": "outputs/{sample}.json",
+                        "id": f"{prefix}-{{sample}}",
+                        "type": f"org.example.{prefix}-{{sample}}",
+                        "format": "json",
+                        "schema_version": "1",
+                    }
+                ],
+            },
+            sort_keys=False,
+        ),
+    )
+
+
+def _family_outputs(tmp_path: Path, values: list[str]) -> None:
+    outputs = tmp_path / "outputs"
+    outputs.mkdir(exist_ok=True)
+    for value in values:
+        (outputs / f"{value}.json").write_text("{}", encoding="utf-8")
+
+
+def test_spec_persists_ordered_catalog_union(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    _family_outputs(tmp_path, ["S2", "S1", "S3"])
+
+    assert _verify(manifest, "--spec", _write_family_spec(tmp_path, ["S2", "S1"])) == 0
+    capsys.readouterr()
+
+    assert _verify(manifest, "--spec", _write_family_spec(tmp_path, ["S1", "S3"])) == 0
+    assert capsys.readouterr().err == ""
+
+    loaded = load_manifest(manifest)
+    assert [(entry.value, entry.token) for entry in loaded.dimensions["sample"]] == [
+        ("S2", "s2"),
+        ("S1", "s1"),
+        ("S3", "s3"),
+    ]
+    assert [artifact.id for artifact in loaded.artifacts] == [
+        "stats-s2",
+        "stats-s1",
+        "stats-s3",
+    ]
+
+
+def test_retention_notice_identifies_bindings_without_counting_failures(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    _family_outputs(tmp_path, ["S2", "S1"])
+    assert _verify(manifest, "--spec", _write_family_spec(tmp_path, ["S2", "S1"])) == 0
+    capsys.readouterr()
+
+    assert (
+        _verify(
+            manifest,
+            "--spec",
+            _write_family_spec(tmp_path, ["S1"]),
+            "--on-retained",
+            "notice",
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "Retained 1 artifact declarations and 1 dimension entries" in captured.err
+    assert "'stats-s2'" in captured.err
+    assert "value 'S2', token 's2'" in captured.err
+    assert "recorded as failed" not in captured.out
+
+
+def test_retention_fail_preflights_and_preserves_bytes(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    _family_outputs(tmp_path, ["S2", "S1"])
+    assert _verify(manifest, "--spec", _write_family_spec(tmp_path, ["S2", "S1"])) == 0
+    capsys.readouterr()
+    before = manifest.read_bytes()
+
+    def unexpected(*args: object, **kwargs: object) -> None:
+        pytest.fail("retention refusal reached verification")
+
+    monkeypatch.setattr(
+        "workflow_coda.verification.drivers.verify_artifact_file",
+        unexpected,
+    )
+    assert (
+        _verify(
+            manifest,
+            "--spec",
+            _write_family_spec(tmp_path, ["S1"]),
+            "--on-retained",
+            "fail",
+        )
+        == 1
+    )
+    assert "--on-retained fail" in capsys.readouterr().err
+    assert manifest.read_bytes() == before
+
+
+@pytest.mark.parametrize("policy", ["keep", "notice", "fail"])
+def test_flags_reject_explicit_retention_policy(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    policy: str,
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    assert (
+        _verify(
+            manifest,
+            _stats_json(tmp_path),
+            *_identity("stats", "org.example.stats", "json"),
+            *_PRODUCER_FLAGS,
+            "--on-retained",
+            policy,
+        )
+        == 1
+    )
+    assert "belongs to spec mode" in capsys.readouterr().err
+    assert not manifest.exists()
+
+
+@pytest.mark.parametrize("on_failure", ["fail", "write"])
+def test_catalog_conflict_precedes_retention_and_verification(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    on_failure: str,
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    _family_outputs(tmp_path, ["Sample A"])
+    assert (
+        _verify(
+            manifest,
+            "--spec",
+            _write_family_spec(tmp_path, ["Sample A"]),
+        )
+        == 0
+    )
+    capsys.readouterr()
+    before = manifest.read_bytes()
+
+    def unexpected(*args: object, **kwargs: object) -> None:
+        pytest.fail("catalog conflict reached verification")
+
+    monkeypatch.setattr(
+        "workflow_coda.verification.drivers.verify_artifact_file",
+        unexpected,
+    )
+    assert (
+        _verify(
+            manifest,
+            "--spec",
+            _write_family_spec(tmp_path, ["Sample-A"], prefix="other"),
+            "--on-retained",
+            "fail",
+            "--on-failure",
+            on_failure,
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert "conflicting resident/incoming dimension declarations" in captured.err
+    assert "resident value 'Sample A'" in captured.err
+    assert "incoming value 'Sample-A'" in captured.err
+    assert "--on-retained fail refuses" not in captured.err
+    assert manifest.read_bytes() == before
+
+
+@pytest.mark.parametrize("on_failure", ["fail", "write"])
+def test_failed_family_catalog_obeys_atomic_failure_policy(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    on_failure: str,
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    spec = _write_family_spec(tmp_path, ["Missing Sample"])
+    code = _verify(manifest, "--spec", spec, "--on-failure", on_failure)
+    capsys.readouterr()
+
+    if on_failure == "fail":
+        assert code == 1
+        assert not manifest.exists()
+    else:
+        assert code == 0
+        loaded = load_manifest(manifest)
+        entry = loaded.dimensions["sample"][0]
+        assert (entry.value, entry.token) == ("Missing Sample", "missing-sample")
+        assert loaded.artifacts[0].status is ArtifactStatus.FAILED

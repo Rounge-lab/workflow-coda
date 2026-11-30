@@ -38,11 +38,13 @@ from .declarations import (
     apply_artifact_declaration,
     build_failed_declaration,
     build_verified_declaration,
+    check_artifact_agreement,
     check_producer_agreement,
     load_or_init_manifest,
     write_manifest_atomically,
 )
 from .engine import _format_key, _require_verifier, verify_artifact_file
+from .reconciliation import OnRetained, check_retained, reconcile_dimensions
 from .spec import SpecArtifact, load_verify_spec
 
 
@@ -285,6 +287,12 @@ def run_flags_verify(
         run_id=run_id,
     )
     check_producer_agreement(manifest, producer_name, producer_version, run_id)
+    check_artifact_agreement(
+        manifest,
+        id=artifact.id,
+        type=artifact.type,
+        module_id=module_id,
+    )
     run_clause = (
         f", run {manifest.producer.run_id}"
         if manifest.producer.run_id is not None
@@ -351,6 +359,7 @@ def run_spec_verify(
     producer_version: str | None = None,
     run_id: str | None = None,
     module_id: str | None = None,
+    on_retained: OnRetained | None = None,
 ) -> VerifyOutcome:
     """Spec mode: verify every artifact the spec declares, place,
     write once.
@@ -420,6 +429,25 @@ def run_spec_verify(
         producer_version,
         run_id,
     )
+    policy: OnRetained = "keep" if on_retained is None else on_retained
+
+    dimensions = reconcile_dimensions(manifest.dimensions, spec.dimensions)
+
+    for block, resolved_module_id in zip(spec.artifacts, module_ids, strict=True):
+        check_artifact_agreement(
+            manifest,
+            id=block.id,
+            type=block.type,
+            module_id=resolved_module_id,
+        )
+
+    retention_warnings = check_retained(
+        manifest,
+        artifact_ids={block.id for block in spec.artifacts},
+        dimensions=spec.dimensions,
+        policy=policy,
+    )
+    manifest = manifest.model_copy(update={"dimensions": dimensions})
     successes = 0
     appended = 0
     updated = 0
@@ -494,7 +522,11 @@ def run_spec_verify(
         )
     else:
         out = f"{core} in {manifest_path}\n"
-    return VerifyOutcome(exit_code=0, out=out, warnings=tuple(warnings))
+    return VerifyOutcome(
+        exit_code=0,
+        out=out,
+        warnings=retention_warnings + tuple(warnings),
+    )
 
 
 def run_verify(
@@ -512,6 +544,7 @@ def run_verify(
     criteria_pairs: Sequence[str],
     on_failure: Literal["fail", "write"],
     module_id: str | None = None,
+    on_retained: OnRetained | None = None,
 ) -> VerifyOutcome:
     """The verify command's library door: one invocation, one mode.
 
@@ -556,12 +589,19 @@ def run_verify(
             producer_version=producer_version,
             run_id=run_id,
             module_id=module_id,
+            on_retained=on_retained,
         )
     if file is None:
         raise VerifyError(
             "pass a FILE (flags mode verifies one artifact) or --spec "
             "(spec mode verifies every artifact the spec declares) — "
             "one mode per invocation"
+        )
+    if on_retained is not None:
+        raise VerifyError(
+            "--on-retained belongs to spec mode — flags mode updates "
+            "one artifact and necessarily leaves other declarations "
+            "untouched; omit --on-retained, or pass --spec"
         )
     return run_flags_verify(
         file=file,
