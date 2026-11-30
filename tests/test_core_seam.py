@@ -20,9 +20,15 @@ import html
 import json
 from pathlib import Path
 
+from factories import (
+    make_artifact_payload,
+    make_manifest_payload,
+    make_producer_payload,
+    write_manifest_file,
+)
+
 from workflow_coda.cli import main
 from workflow_coda.layout import LAYOUT_SCHEMA_VERSION
-from workflow_coda.manifest import MANIFEST_SCHEMA_VERSION
 from workflow_coda.theme import DEFAULT_THEME
 
 _STATS_TYPE = "org.example.stats"
@@ -31,51 +37,52 @@ _SAMPLES_TYPE = "org.example.samples"
 
 
 def _write_bundle(tmp_path: Path) -> Path:
-    """A three-artifact bundle: one complete JSON stats file, one
-    declared-but-failed artifact whose file need not exist (the
-    status check fires before the filesystem is consulted), and one
-    complete core.tabular-format samples table whose depths are chosen
-    so numeric and lexicographic sort orders differ — the fixture the
-    eyeball session sorts by hand."""
-    (tmp_path / "stats.json").write_text(json.dumps({"depth": 12.4}), encoding="utf-8")
+    """Write the three-artifact integration bundle.
+
+    Includes complete JSON stats, a declared-but-failed artifact
+    whose file need not exist, and a core.tabular samples table with
+    depths whose numeric and lexicographic sort orders differ.
+    """
+    (tmp_path / "stats.json").write_text(
+        json.dumps({"depth": 12.4}),
+        encoding="utf-8",
+    )
     (tmp_path / "samples.tsv").write_text(
         "sample_id\tdepth\tstatus\nS1\t9\tpassed\nS2\t100\tfailed\nS3\t10\tpassed\n",
         encoding="utf-8",
         newline="\n",
     )
-    manifest = {
-        "schema_version": MANIFEST_SCHEMA_VERSION,
-        "producer": {"name": "seam-fixture", "version": "1.0"},
-        "artifacts": [
-            {
-                "id": "stats",
-                "type": _STATS_TYPE,
-                "schema_version": "0.1.0",
-                "path": "stats.json",
-                "format": "json",
-                "status": "complete",
-            },
-            {
-                "id": "broken",
-                "type": _FAILED_TYPE,
-                "schema_version": "0.1.0",
-                "path": "broken.json",
-                "format": "json",
-                "status": "failed",
-            },
-            {
-                "id": "samples",
-                "type": _SAMPLES_TYPE,
-                "schema_version": "0.1.0",
-                "path": "samples.tsv",
-                "format": "core.tabular",
-                "status": "complete",
-            },
+
+    manifest = make_manifest_payload(
+        producer=make_producer_payload(name="seam-fixture", version="1.0"),
+        artifacts=[
+            make_artifact_payload(
+                id="stats",
+                type=_STATS_TYPE,
+                schema_version="0.1.0",
+                path="stats.json",
+                format="json",
+                status="complete",
+            ),
+            make_artifact_payload(
+                id="broken",
+                type=_FAILED_TYPE,
+                schema_version="0.1.0",
+                path="broken.json",
+                format="json",
+                status="failed",
+            ),
+            make_artifact_payload(
+                id="samples",
+                type=_SAMPLES_TYPE,
+                schema_version="0.1.0",
+                path="samples.tsv",
+                format="core.tabular",
+                status="complete",
+            ),
         ],
-    }
-    manifest_path = tmp_path / "manifest.json"
-    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    return manifest_path
+    )
+    return write_manifest_file(tmp_path, manifest, name="manifest.json")
 
 
 def _write_layout(tmp_path: Path) -> Path:

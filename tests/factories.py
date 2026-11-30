@@ -59,6 +59,7 @@ def make_manifest_payload(**overrides: object) -> dict[str, object]:
         "schema_version": MANIFEST_SCHEMA_VERSION,
         "producer": make_producer_payload(),
         "artifacts": [make_artifact_payload()],
+        "dimensions": {},
     }
     payload.update(overrides)
     return payload

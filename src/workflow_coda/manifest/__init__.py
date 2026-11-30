@@ -7,6 +7,12 @@ without notice.
 """
 
 from .artifact import ArtifactDeclaration, ArtifactFormat, ArtifactStatus
+from .dimensions import (
+    DimensionAxis,
+    DimensionCatalog,
+    DimensionName,
+    DimensionValue,
+)
 from .envelope import (
     MANIFEST_SCHEMA_VERSION,
     ManifestSchemaVersion,
@@ -32,6 +38,10 @@ __all__ = [
     "ArtifactSchemaVersion",
     "ArtifactStatus",
     "ArtifactType",
+    "DimensionAxis",
+    "DimensionCatalog",
+    "DimensionName",
+    "DimensionValue",
     "JsonValue",
     "MANIFEST_SCHEMA_VERSION",
     "ManifestRelativePath",

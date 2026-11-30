@@ -245,6 +245,7 @@ def load_or_init_manifest(
                     run_id=run_id,
                 ),
                 artifacts=(),
+                dimensions={},
             ),
             True,
         )
