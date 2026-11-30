@@ -98,7 +98,7 @@ Open `docs/build/html/index.html` in your browser.
 ## Documentation
 
 Detailed documentation is hosted at
-[workflow-coda.readthedocs.io](https://workflow-coda.readthedocs.io/en/latest/).
+[workflow-coda.readthedocs.io](https://workflow-coda.readthedocs.io/latest/).
 
 ## Quick start
 
@@ -108,7 +108,7 @@ Detailed documentation is hosted at
 4. **Declare a layout** arranging and configuring those components.
 5. **Build the report** with `workflow-coda build`.
 
-See the [first-report tutorial](https://workflow-coda.readthedocs.io/en/latest/user/tutorials/hello-report.html)
+See the [first-report tutorial](https://workflow-coda.readthedocs.io/latest/user/tutorials/hello-report.html)
 for commands and complete examples.
 
 ## License
