@@ -23,6 +23,7 @@ certainly meant a loop.
 """
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -38,14 +39,18 @@ from ..manifest import (
     ArtifactId,
     ArtifactSchemaVersion,
     ArtifactType,
+    DimensionCatalog,
+    DimensionValue,
     JsonValue,
     NamespacedArtifactFormat,
     NonEmptyStr,
 )
+from ..text import DIMENSION_NAME_RE
 from ..yaml_loader import UniqueKeySafeLoader, _DuplicateKeyError
 from .expansion import (
     check_family_collisions,
     expand_template,
+    identity_token,
     identity_value,
     require_no_placeholders,
     substitute_raw,
@@ -61,6 +66,18 @@ _FOR_EACH_KEYS: Final[frozenset[str]] = frozenset(
 )
 """The ``for_each`` mapping's closed vocabulary: the dimension and
 exactly one source key — zero or multiple sources teach."""
+
+_SPEC_KEYS: Final[frozenset[str]] = frozenset({"producer", "artifacts"})
+"""Author YAML keys; generated dimension metadata is not author input."""
+
+
+@dataclass(frozen=True, slots=True)
+class _ExpandedFamily:
+    """Concrete artifacts and the source identity that generated them."""
+
+    dimension: str
+    entries: tuple[DimensionValue, ...]
+    artifacts: list[dict[str, JsonValue]]
 
 
 class SpecProducer(BaseModel):
@@ -143,6 +160,13 @@ class VerifySpec(BaseModel):
     """The blocks to verify, in declaration order — ``for_each``
     blocks expanded into their concrete blocks, in value order."""
 
+    dimensions: DimensionCatalog = Field(default_factory=lambda: DimensionCatalog({}))
+    """Generated provenance from verification families.
+
+    Not accepted in author YAML. Plain concrete blocks contribute no
+    dimensions. Agreeing family contributions form an ordered union.
+    """
+
     @field_validator("artifacts")
     @classmethod
     def _validate_unique_artifact_keys(
@@ -179,8 +203,7 @@ class VerifySpec(BaseModel):
 
 
 def _require_dimension(source: Mapping[str, JsonValue], *, path: Path) -> str:
-    """The ``for_each`` mapping's dimension: present, a non-empty
-    string — the loop variable the block's placeholders name."""
+    """Require a dimension using the shared placeholder-name grammar."""
     if "dimension" not in source:
         raise SpecError(
             f"{path}: the for_each block requires a 'dimension' — the "
@@ -191,6 +214,12 @@ def _require_dimension(source: Mapping[str, JsonValue], *, path: Path) -> str:
         raise SpecError(
             f"{path}: the for_each block's 'dimension' must be a "
             f"non-empty string, got {dimension!r}"
+        )
+    if DIMENSION_NAME_RE.fullmatch(dimension) is None:
+        raise SpecError(
+            f"{path}: the for_each block's 'dimension' {dimension!r} "
+            "is not a dimension name — use a lowercase placeholder "
+            "name such as 'sample' or 'sample_id'"
         )
     return dimension
 
@@ -298,7 +327,7 @@ def _expand_block(
     dimension: str,
     values: tuple[str, ...],
     path: Path,
-) -> list[dict[str, JsonValue]]:
+) -> _ExpandedFamily:
     """One ``for_each`` block into its concrete blocks, in value
     order, with the family's collisions refused.
 
@@ -339,7 +368,23 @@ def _expand_block(
         dimension=dimension,
         path=path,
     )
-    return expanded
+    entries = tuple(
+        DimensionValue(
+            value=raw,
+            token=identity_token(
+                raw,
+                sanitize=sanitize,
+                dimension=dimension,
+                path=path,
+            ),
+        )
+        for raw in values
+    )
+    return _ExpandedFamily(
+        dimension=dimension,
+        entries=entries,
+        artifacts=expanded,
+    )
 
 
 def _walk_strings(node: JsonValue, path: Path) -> None:
@@ -373,9 +418,7 @@ def _check_plain_block(
     return block
 
 
-def _expand_for_each(
-    block: dict[str, JsonValue], *, path: Path
-) -> list[dict[str, JsonValue]]:
+def _expand_for_each(block: dict[str, JsonValue], *, path: Path) -> _ExpandedFamily:
     """One raw ``for_each`` block into its concrete blocks: the
     grammar checked, the values discovered, the block expanded.
 
@@ -419,7 +462,7 @@ def _expand_for_each(
                 f"{path}: the for_each block's 'glob' must be a pattern string, "
                 f"got {glob_template!r}"
             )
-        for raw, concrete in zip(values, expanded, strict=True):
+        for raw, concrete in zip(values, expanded.artifacts, strict=True):
             concrete["file"] = expand_template(
                 glob_template, dimension=dimension, raw=raw, path=path
             )
@@ -442,27 +485,97 @@ def _expand_for_each(
     return _expand_block(block, dimension=dimension, values=values, path=path)
 
 
-def _expand_artifacts(blocks: JsonValue, *, path: Path) -> list[dict[str, JsonValue]]:
-    """The spec's artifact blocks, every ``for_each`` expanded —
-    the stage between parse and validation, so the models never
-    see a template."""
+def _collect_dimensions(
+    families: list[tuple[int, _ExpandedFamily]],
+    *,
+    path: Path,
+) -> DimensionCatalog:
+    """Merge agreeing contributions; collect ambiguous identity claims.
+
+    Positions refer to original one-based YAML artifact blocks, not
+    concrete positions after family expansion.
+    """
+    axes: dict[str, list[DimensionValue]] = {}
+    values: dict[str, dict[str, tuple[str, int]]] = {}
+    tokens: dict[str, dict[str, tuple[str, int]]] = {}
+    problems: list[str] = []
+
+    for position, family in families:
+        axis = axes.setdefault(family.dimension, [])
+        value_claims = values.setdefault(family.dimension, {})
+        token_claims = tokens.setdefault(family.dimension, {})
+
+        for entry in family.entries:
+            previous_value = value_claims.get(entry.value)
+            previous_token = token_claims.get(entry.token)
+
+            if previous_value is not None and previous_value[0] != entry.token:
+                token, previous_position = previous_value
+                problems.append(
+                    f"dimension {family.dimension!r}, value {entry.value!r} "
+                    f"has token {token!r} in artifact block "
+                    f"{previous_position}, but token {entry.token!r} "
+                    f"in artifact block {position}"
+                )
+
+            if previous_token is not None and previous_token[0] != entry.value:
+                value, previous_position = previous_token
+                problems.append(
+                    f"dimension {family.dimension!r}, token {entry.token!r} "
+                    f"identifies value {value!r} in artifact block "
+                    f"{previous_position}, but value {entry.value!r} "
+                    f"in artifact block {position}"
+                )
+
+            if previous_value is None:
+                axis.append(entry)
+                value_claims[entry.value] = (entry.token, position)
+            if previous_token is None:
+                token_claims[entry.token] = (entry.value, position)
+
+    if problems:
+        raise SpecError(
+            f"{path}: conflicting dimension declarations across the "
+            "whole spec — each value must have one token, and each "
+            "token must identify one value within its dimension:\n"
+            + "\n".join(f"  - {problem}" for problem in problems)
+            + "\nUse consistent values and sanitize settings across families."
+        )
+
+    return DimensionCatalog(
+        {dimension: tuple(axis) for dimension, axis in axes.items()}
+    )
+
+
+def _expand_artifacts(
+    blocks: JsonValue,
+    *,
+    path: Path,
+) -> tuple[list[dict[str, JsonValue]], DimensionCatalog]:
+    """Expand artifacts and preserve their ordered dimension provenance."""
     if not isinstance(blocks, list):
         raise SpecError(
             f"{path}: the spec's 'artifacts' must be a list of blocks — "
             f"one per artifact to verify, got {blocks!r}"
         )
+
     expanded: list[dict[str, JsonValue]] = []
-    for position, block in enumerate(blocks):
+    families: list[tuple[int, _ExpandedFamily]] = []
+
+    for position, block in enumerate(blocks, start=1):
         if not isinstance(block, dict):
             raise SpecError(
-                f"{path}: artifact block {position + 1} must be a mapping "
+                f"{path}: artifact block {position} must be a mapping "
                 f"— one block per artifact to verify, got {block!r}"
             )
         if "for_each" in block:
-            expanded.extend(_expand_for_each(block, path=path))
+            family = _expand_for_each(block, path=path)
+            expanded.extend(family.artifacts)
+            families.append((position, family))
         else:
             expanded.append(_check_plain_block(block, path=path))
-    return expanded
+
+    return expanded, _collect_dimensions(families, path=path)
 
 
 def load_verify_spec(path: Path) -> VerifySpec:
@@ -516,13 +629,27 @@ def load_verify_spec(path: Path) -> VerifySpec:
             f"{path}: the spec file must be a mapping (producer:, "
             f"artifacts:), but it contains {found}"
         )
+    unknown = [key for key in parsed if key not in _SPEC_KEYS]
+    if unknown:
+        findings = ", ".join(
+            f"unknown key {key!r}" for key in sorted(unknown, key=repr)
+        )
+        raise SpecError(
+            f"{path}: the spec carries {findings} — the accepted "
+            "top-level keys are 'producer' and 'artifacts'; dimensions "
+            "are generated from for_each families, not supplied directly"
+        )
     if not parsed.get("artifacts"):
         raise SpecError(
             f"{path}: the spec must declare at least one artifact — a "
             "spec that verifies nothing is an authoring mistake"
         )
-    expanded = _expand_artifacts(parsed["artifacts"], path=path)
-    document = {**parsed, "artifacts": expanded}
+    expanded, dimensions = _expand_artifacts(parsed["artifacts"], path=path)
+    document = {
+        **parsed,
+        "artifacts": expanded,
+        "dimensions": dimensions,
+    }
     try:
         return VerifySpec.model_validate(document)
     except ValidationError as e:

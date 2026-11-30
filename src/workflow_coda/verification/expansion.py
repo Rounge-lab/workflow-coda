@@ -174,6 +174,17 @@ def slugify(raw: str, *, dimension: str, path: Path) -> str:
     return folded
 
 
+def identity_token(
+    raw: str,
+    *,
+    sanitize: bool,
+    dimension: str,
+    path: Path,
+) -> str:
+    """The replacement token shared by identities and catalog provenance."""
+    return slugify(raw, dimension=dimension, path=path) if sanitize else raw
+
+
 def _claim_expanded_key(
     originals: dict[str, str],
     *,
@@ -277,7 +288,12 @@ def identity_value(
     still fit the field grammar — notably, a type template must
     still provide its namespace around the placeholder.
     """
-    token = slugify(raw, dimension=dimension, path=path) if sanitize else raw
+    token = identity_token(
+        raw,
+        sanitize=sanitize,
+        dimension=dimension,
+        path=path,
+    )
     candidate = expand_template(text, dimension=dimension, raw=token, path=path)
     check = _ID_CHECK if kind == "id" else _TYPE_CHECK
     try:

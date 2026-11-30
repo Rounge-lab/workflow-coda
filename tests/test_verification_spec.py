@@ -856,3 +856,225 @@ def test_plain_spec_rejects_placeholders_in_criteria_keys(
 
     with pytest.raises(SpecError, match="declares no for_each"):
         load_verify_spec(path)
+
+
+def _catalog_family(
+    prefix: str,
+    values: list[str],
+    *,
+    dimension: str = "sample",
+    sanitize: bool = True,
+) -> dict[str, object]:
+    return {
+        "for_each": {"dimension": dimension, "values": values},
+        "sanitize": sanitize,
+        "file": f"outputs/{prefix}-{{{dimension}}}.json",
+        "id": f"{prefix}-{{{dimension}}}",
+        "type": f"org.example.{prefix}-{{{dimension}}}",
+        "format": "json",
+        "schema_version": "1",
+    }
+
+
+def test_families_contribute_ordered_union_not_repeated_states(
+    tmp_path: Path,
+) -> None:
+    path = _write_identity_test_spec(
+        tmp_path,
+        [
+            _catalog_family("r1", ["S2", "S1"]),
+            _catalog_family("r2", ["S1", "S3"]),
+        ],
+    )
+
+    loaded = load_verify_spec(path)
+
+    assert [(entry.value, entry.token) for entry in loaded.dimensions["sample"]] == [
+        ("S2", "s2"),
+        ("S1", "s1"),
+        ("S3", "s3"),
+    ]
+    assert len(loaded.artifacts) == 4
+
+
+def test_catalog_preserves_raw_value_and_identity_token(tmp_path: Path) -> None:
+    path = _write_identity_test_spec(
+        tmp_path,
+        [_catalog_family("stats", [" Sample A "])],
+    )
+    loaded = load_verify_spec(path)
+
+    entry = loaded.dimensions["sample"][0]
+    assert entry.value == " Sample A "
+    assert entry.token == "sample-a"
+    assert loaded.artifacts[0].file == "outputs/stats- Sample A .json"
+    assert loaded.artifacts[0].id == "stats-sample-a"
+
+
+def test_unsanitized_catalog_preserves_literal_token(tmp_path: Path) -> None:
+    path = _write_identity_test_spec(
+        tmp_path,
+        [_catalog_family("stats", ["s_2"], sanitize=False)],
+    )
+    loaded = load_verify_spec(path)
+    entry = loaded.dimensions["sample"][0]
+    assert entry.value == entry.token == "s_2"
+
+
+def test_plain_blocks_contribute_no_dimensions(tmp_path: Path) -> None:
+    path = _write_identity_test_spec(
+        tmp_path,
+        [_unique_test_block("stats", "org.example.stats")],
+    )
+    assert load_verify_spec(path).dimensions == {}
+
+
+def test_catalog_dimension_order_is_first_seen(tmp_path: Path) -> None:
+    path = _write_identity_test_spec(
+        tmp_path,
+        [
+            _catalog_family("stats", ["s1"]),
+            _catalog_family("batch", ["run1"], dimension="batch"),
+        ],
+    )
+    assert list(load_verify_spec(path).dimensions) == ["sample", "batch"]
+
+
+def test_same_value_with_different_tokens_teaches_original_blocks(
+    tmp_path: Path,
+) -> None:
+    first = _catalog_family("first", ["Sample A"], sanitize=False)
+    first["id"] = "first"
+    first["type"] = "org.example.first"
+
+    second = _catalog_family("second", ["Sample A"], sanitize=True)
+    second["id"] = "second"
+    second["type"] = "org.example.second"
+
+    path = _write_identity_test_spec(
+        tmp_path,
+        [
+            first,
+            _unique_test_block("summary", "org.example.summary"),
+            second,
+        ],
+    )
+
+    with pytest.raises(SpecError) as excinfo:
+        load_verify_spec(path)
+
+    message = str(excinfo.value)
+    assert str(path) in message
+    assert "value 'Sample A'" in message
+    assert "token 'Sample A' in artifact block 1" in message
+    assert "token 'sample-a' in artifact block 3" in message
+
+
+def test_different_values_with_same_token_fail_despite_unique_artifacts(
+    tmp_path: Path,
+) -> None:
+    path = _write_identity_test_spec(
+        tmp_path,
+        [
+            _catalog_family("first", ["Sample A"]),
+            _catalog_family("second", ["Sample-A"]),
+        ],
+    )
+    with pytest.raises(SpecError) as excinfo:
+        load_verify_spec(path)
+
+    message = str(excinfo.value)
+    assert "token 'sample-a'" in message
+    assert "value 'Sample A' in artifact block 1" in message
+    assert "value 'Sample-A' in artifact block 2" in message
+
+
+@pytest.mark.parametrize("dimension", ["Sample", "sample.value", " sample"])
+def test_family_requires_shared_dimension_name_grammar(
+    tmp_path: Path,
+    dimension: str,
+) -> None:
+    path = _write_identity_test_spec(
+        tmp_path,
+        [_catalog_family("stats", ["s1"], dimension=dimension)],
+    )
+    with pytest.raises(SpecError, match="not a dimension name"):
+        load_verify_spec(path)
+
+
+@pytest.mark.parametrize("key", ["dimensions", "surprise"])
+def test_generated_metadata_is_not_author_yaml(
+    tmp_path: Path,
+    key: str,
+) -> None:
+    path = write_spec(
+        tmp_path,
+        yaml.safe_dump(
+            {
+                "artifacts": [_unique_test_block("stats", "org.example.stats")],
+                key: {},
+            },
+            sort_keys=False,
+        ),
+    )
+    with pytest.raises(SpecError) as excinfo:
+        load_verify_spec(path)
+    assert f"unknown key {key!r}" in str(excinfo.value)
+
+
+def test_samplesheet_contributes_original_values_and_tokens(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "samples.tsv").write_text(
+        "sample\nSample B\nSample A\n",
+        encoding="utf-8",
+    )
+    family = _catalog_family("stats", [])
+    family["for_each"] = {
+        "dimension": "sample",
+        "samplesheet": {"file": "samples.tsv", "column": "sample"},
+    }
+    path = _write_identity_test_spec(tmp_path, [family])
+
+    assert [
+        (entry.value, entry.token)
+        for entry in load_verify_spec(path).dimensions["sample"]
+    ] == [("Sample B", "sample-b"), ("Sample A", "sample-a")]
+
+
+def test_glob_contributes_original_values_and_tokens(tmp_path: Path) -> None:
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    for value in ("S10", "S2"):
+        (tables / f"{value}.json").write_text("{}", encoding="utf-8")
+
+    family = _catalog_family("stats", [])
+    del family["file"]
+    family["for_each"] = {
+        "dimension": "sample",
+        "glob": "tables/{sample}.json",
+    }
+    path = _write_identity_test_spec(tmp_path, [family])
+
+    loaded = load_verify_spec(path)
+    assert [(entry.value, entry.token) for entry in loaded.dimensions["sample"]] == [
+        ("S2", "s2"),
+        ("S10", "s10"),
+    ]
+    assert [artifact.file for artifact in loaded.artifacts] == [
+        "tables/S2.json",
+        "tables/S10.json",
+    ]
+
+
+@pytest.mark.parametrize("placeholder", ["{sample.value}", "{sample.token}"])
+def test_member_placeholders_remain_report_only(
+    tmp_path: Path,
+    placeholder: str,
+) -> None:
+    family = _catalog_family("stats", ["s1"])
+    family["file"] = f"outputs/{placeholder}.json"
+    path = _write_identity_test_spec(tmp_path, [family])
+
+    with pytest.raises(SpecError, match="malformed placeholder"):
+        load_verify_spec(path)
