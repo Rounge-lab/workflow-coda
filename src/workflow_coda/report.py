@@ -333,9 +333,21 @@ class StatesEntry:
     panels: tuple[StatePanel, ...]
     """The axis's panels, in axis order."""
 
+    title: str | None = None
+    """Optional label for this group's local selector.
+
+    ``None`` uses the dimension name. The builder has already expanded
+    enclosing bindings; the renderer never performs substitution.
+    Titles do not participate in shared selection identity.
+    """
+
     def __post_init__(self) -> None:
         if not self.panels:
             raise ValueError("a states entry takes at least one panel")
+        if self.title is not None and (
+            not isinstance(self.title, str) or not has_visible_text(self.title)
+        ):
+            raise ValueError("a states entry's title must contain visible text")
 
 
 DocumentNode = (

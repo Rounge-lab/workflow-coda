@@ -208,6 +208,13 @@ States
      - yes
      - Name matching ``[a-z][a-z0-9_-]*``. It is both the placeholder
        name and the report-wide selection key.
+       Nested titles may use enclosing states bindings, but not the
+       group's own binding.
+   * - ``title``
+     - no
+     - Visible-text label for this group's local selector. Omitted or
+       ``null`` uses the dimension name. Titles are presentation only
+       and do not change shared selection identity.
    * - ``kind``
      - no
      - ``categorical`` (default) or ``ordered``. Kind is declared,

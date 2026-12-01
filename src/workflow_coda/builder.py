@@ -56,6 +56,7 @@ from .components import ComponentStatus, PlacementInfo, ReportComponent
 from .context import RenderContext
 from .core.markdown_variables import MARKDOWN_VARIABLE_RE
 from .errors import ComponentUnavailableError, LayoutError, SpecError
+from .expansion import claim_expanded_key
 from .icons import IconLibrary, IconSource
 from .layout import (
     CardNode,
@@ -100,7 +101,6 @@ from .theme import (
     load_bundled_theme,
     load_theme,
 )
-from .verification import _claim_expanded_key
 
 _DIMENSION_AXIS_CHECK: TypeAdapter[DimensionAxis] = TypeAdapter(DimensionAxis)
 
@@ -666,7 +666,7 @@ def _expand_parameters(
         expanded_key = expand_template(
             key, dimension=dimension, binding=binding, path=path, scope=bound
         )
-        _claim_expanded_key(
+        claim_expanded_key(
             originals,
             key=key,
             expanded=expanded_key,
@@ -725,11 +725,23 @@ def _expand_states_node(
     bound: tuple[str, ...],
     path: Path,
 ) -> StatesNode:
-    """Expand both fields of nested explicit axis entries.
+    """Expand a nested group's title and explicit axis binding fields.
 
-    Structural fields remain unchanged. Axis uniqueness and catalog
+    The title labels the group, not an individual panel. Enclosing
+    rounds substitute their bindings here. Axis uniqueness and catalog
     agreement are checked when the expanded node resolves its axis.
     """
+    title = (
+        expand_template(
+            node.title,
+            dimension=dimension,
+            binding=binding,
+            path=path,
+            scope=bound,
+        )
+        if node.title is not None
+        else None
+    )
     axis = (
         tuple(
             DimensionValue(
@@ -755,6 +767,7 @@ def _expand_states_node(
     )
     return node.model_copy(
         update={
+            "title": title,
             "axis": axis,
             "children": _expand_all(
                 node.children,
@@ -923,6 +936,7 @@ def _walk_states(
         dimension=node.dimension,
         kind=node.kind,
         panels=tuple(panels),
+        title=node.title,
     )
 
 

@@ -13,11 +13,31 @@ from .artifact_store import JsonValue
 from .errors import SpecError
 from .manifest import DimensionValue
 from .text import DIMENSION_NAME_RE
-from .verification.expansion import _claim_expanded_key
 
 _PLACEHOLDER = re.compile(
     r"\{(" + DIMENSION_NAME_RE.pattern + r")(?:\.([a-z_][a-z0-9_-]*))?\}"
 )
+
+
+def validate_template_scope(
+    text: str,
+    *,
+    path: Path,
+    scope: Sequence[str],
+) -> None:
+    """Validate an original template without substituting any binding.
+
+    Uses the expansion engine's grammar and teaching errors. Every
+    placeholder must name an available dimension. Replacement text is
+    never inspected because this function performs no substitution.
+    """
+    expand_template(
+        text,
+        dimension="",
+        binding=DimensionValue(value="unused", token="unused"),
+        path=path,
+        scope=scope,
+    )
 
 
 def expand_template(
@@ -98,6 +118,11 @@ def substitute_binding(
             for item in value
         ]
     if isinstance(value, dict):
+        # Verification imports layout-loader helpers during package
+        # initialization. Defer this dependency until JSON expansion,
+        # after layout_loader has finished importing.
+        from .verification.expansion import claim_expanded_key
+
         expanded: dict[str, JsonValue] = {}
         originals: dict[str, str] = {}
         for key, item in value.items():
@@ -108,7 +133,7 @@ def substitute_binding(
                 path=path,
                 scope=scope,
             )
-            _claim_expanded_key(
+            claim_expanded_key(
                 originals,
                 key=key,
                 expanded=expanded_key,

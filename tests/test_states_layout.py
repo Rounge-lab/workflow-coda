@@ -214,9 +214,32 @@ def test_states_requires_at_least_one_template_child() -> None:
         _model(_states(children=[]))
 
 
+@pytest.mark.parametrize("title", [None, "Selector", " Select a batch "])
+def test_states_accepts_optional_title_without_normalization(
+    title: str | None,
+) -> None:
+    assert _model(_states(title=title)).title == title
+
+
+def test_states_title_defaults_to_none() -> None:
+    assert _model(_states()).title is None
+
+
+@pytest.mark.parametrize("title", ["", "   ", "\t\n"])
+def test_states_title_requires_visible_text(title: str) -> None:
+    with pytest.raises(ValidationError, match="must contain visible text"):
+        _model(_states(title=title))
+
+
+@pytest.mark.parametrize("title", [1, True, [], {}])
+def test_states_title_refuses_non_strings(title: JsonValue) -> None:
+    with pytest.raises(ValidationError):
+        _model(_states(title=title))
+
+
 @pytest.mark.parametrize(
     ("key", "value"),
-    [("title", "Selector"), ("split", [1, 1]), ("sanitize", True)],
+    [("selector_title", "Selector"), ("split", [1, 1]), ("sanitize", True)],
 )
 def test_states_rejects_undeclared_keys(key: str, value: JsonValue) -> None:
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
@@ -395,3 +418,89 @@ def test_declared_empty_axis_fails_through_the_real_loader(tmp_path: Path) -> No
     with pytest.raises(LayoutError, match="at least 1 item") as excinfo:
         load_layout(path)
     assert str(path) in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "{batch}",
+        "{batch.token}",
+        "{batch.value}",
+        "{other.value}",
+        "Malformed {",
+        "{batch.slug}",
+    ],
+)
+def test_root_states_title_rejects_placeholders_at_load(
+    tmp_path: Path, title: str
+) -> None:
+    path = _write(tmp_path, _payload(_states(title=title, axis=_axis("A"))))
+
+    with pytest.raises(LayoutError) as excinfo:
+        load_layout(path)
+
+    message = str(excinfo.value)
+    assert message.count(str(path)) == 1
+    assert "tabs[0].components[0]'s states title" in message
+    assert repr(title) in message
+    assert "only enclosing states dimensions" in message
+
+
+def test_nested_states_title_accepts_enclosing_selectors(tmp_path: Path) -> None:
+    title = "Samples for {batch}|{batch.token}|{batch.value}"
+    layout = _load(
+        tmp_path,
+        _states(
+            axis=_axis("A"),
+            children=[
+                _states(
+                    dimension="sample",
+                    title=title,
+                    axis=_axis("s1"),
+                )
+            ],
+        ),
+    )
+
+    (outer,) = layout.tabs[0].components
+    assert isinstance(outer, StatesNode)
+    (inner,) = outer.children
+    assert isinstance(inner, StatesNode)
+    assert inner.title == title
+
+
+@pytest.mark.parametrize("placeholder", ["{sample.value}", "{other.value}"])
+def test_nested_states_title_rejects_non_enclosing_dimensions(
+    tmp_path: Path, placeholder: str
+) -> None:
+    with pytest.raises(LayoutError, match="only enclosing states dimensions"):
+        _load(
+            tmp_path,
+            _states(
+                axis=_axis("A"),
+                children=[
+                    _states(
+                        dimension="sample",
+                        title=f"Samples {placeholder}",
+                        axis=_axis("s1"),
+                    )
+                ],
+            ),
+        )
+
+
+def test_shadowed_states_title_can_use_existing_outer_binding(
+    tmp_path: Path,
+) -> None:
+    _load(
+        tmp_path,
+        _states(
+            axis=_axis("outer"),
+            children=[
+                _states(
+                    title="Outer batch {batch.value}",
+                    axis=_axis("inner"),
+                )
+            ],
+        ),
+    )

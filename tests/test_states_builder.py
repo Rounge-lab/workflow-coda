@@ -248,9 +248,47 @@ def test_states_empty_wire_value_is_informational() -> None:
     assert DiagnosticKind.STATES_EMPTY.is_problem is False
 
 
+def test_states_entry_preserves_optional_title() -> None:
+    entry = StatesEntry(
+        dimension="batch",
+        kind="categorical",
+        panels=(_panel(),),
+        title=" Select a batch ",
+    )
+    assert entry.title == " Select a batch "
+    assert entry != replace(entry, title="Other title")
+
+
+def test_states_entry_title_defaults_to_none() -> None:
+    entry = StatesEntry(dimension="batch", kind="categorical", panels=(_panel(),))
+    assert entry.title is None
+
+
+@pytest.mark.parametrize("title", ["", "   ", "\t\n", 1, True])
+def test_states_entry_rejects_invalid_title(title: object) -> None:
+    with pytest.raises(
+        ValueError, match="a states entry's title must contain visible text"
+    ):
+        StatesEntry(
+            dimension="batch",
+            kind="categorical",
+            panels=(_panel(),),
+            title=title,  # type: ignore[arg-type]
+        )
+
+
 # ---------------------------------------------------------------------------
 # Builder: axis policy and recursive, verbatim substitution
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("title", [None, " Select a batch "])
+def test_builder_carries_states_title(tmp_path: Path, title: str | None) -> None:
+    document = _build(
+        tmp_path,
+        _states(axis=_axis("A", "B"), title=title),
+    )
+    assert _only_states(document).title == title
 
 
 def test_declared_axis_order_and_kind_are_preserved(
@@ -944,3 +982,79 @@ def test_nested_axes_expand_original_values_and_recorded_tokens(
     (sample,) = inner.panels
     assert sample.value == "Batch A / Sample One"
     assert _only_component(sample).title == ("a-s1|a-s1|Batch A / Sample One")
+
+
+def test_nested_states_title_expands_enclosing_binding(tmp_path: Path) -> None:
+    document = _build(
+        tmp_path,
+        _states(
+            title="Choose a batch",
+            children=[
+                _states(
+                    dimension="sample",
+                    title="Samples for {batch.value} ({batch.token})",
+                    axis=_axis("s1", "s2"),
+                )
+            ],
+        ),
+        dimensions={
+            "batch": [{"value": "Batch A", "token": "a"}],
+        },
+    )
+
+    outer = _only_states(document)
+    assert outer.title == "Choose a batch"
+    (panel,) = outer.panels
+    (inner,) = panel.children
+    assert isinstance(inner, StatesEntry)
+    assert inner.title == "Samples for Batch A (a)"
+
+
+def test_states_title_replacement_braces_are_not_revalidated(
+    tmp_path: Path,
+) -> None:
+    document = _build(
+        tmp_path,
+        _states(
+            children=[
+                _states(
+                    dimension="sample",
+                    title="Samples for {batch.value}",
+                    axis=_axis("s1"),
+                )
+            ],
+        ),
+        dimensions={
+            "batch": [{"value": "Batch {literal}", "token": "a"}],
+        },
+    )
+
+    (panel,) = _only_states(document).panels
+    (inner,) = panel.children
+    assert isinstance(inner, StatesEntry)
+    assert inner.title == "Samples for Batch {literal}"
+
+
+def test_invalid_later_states_title_prevents_component_render(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_render(*args: object, **kwargs: object) -> None:
+        pytest.fail("a component rendered before title validation completed")
+
+    monkeypatch.setattr("workflow_coda.builder._render", unexpected_render)
+
+    with pytest.raises(LayoutError, match="only enclosing states dimensions"):
+        _build(
+            tmp_path,
+            {
+                "type": "row",
+                "children": [
+                    _placement(),
+                    _states(
+                        axis=_axis("A"),
+                        title="Batch {batch.value}",
+                    ),
+                ],
+            },
+        )

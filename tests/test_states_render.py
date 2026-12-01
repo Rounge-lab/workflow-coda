@@ -47,12 +47,14 @@ def _states(
     *panels: StatePanel,
     dimension: str = "batch",
     kind: str = "categorical",
+    title: str | None = None,
 ) -> StatesEntry:
     assert kind in ("categorical", "ordered")
     return StatesEntry(
         dimension=dimension,
         kind="ordered" if kind == "ordered" else "categorical",
         panels=panels,
+        title=title,
     )
 
 
@@ -405,3 +407,19 @@ def test_paired_placement_colors_reach_final_page_inside_states() -> None:
     assert "--coda-kpi-ink: #123456;" in page
     assert "--coda-kpi-ink: #abcdef;" in page
     assert page.count("<p>Paired metric</p>") == 2
+
+
+def test_states_title_is_escaped_and_preserved_in_wrapper_attribute() -> None:
+    title = ' Choose <b>batch</b> & "quoted" '
+    page = render_report(_document(_states(_panel("A"), _panel("B"), title=title)))
+
+    wrapper = _elements(page).with_class("coda-states")[0]
+    assert wrapper["data-states-title"] == title
+    assert f'data-states-title="{escape(title)}"' in page
+    assert "<b>batch</b>" not in page
+
+
+def test_default_states_title_attribute_is_omitted() -> None:
+    page = render_report(_document(_states(_panel("A"))))
+    wrapper = _elements(page).with_class("coda-states")[0]
+    assert "data-states-title" not in wrapper

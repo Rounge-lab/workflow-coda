@@ -4,7 +4,11 @@ import pytest
 
 from workflow_coda.errors import SpecError
 from workflow_coda.manifest import DimensionValue
-from workflow_coda.states_expansion import expand_template, substitute_binding
+from workflow_coda.states_expansion import (
+    expand_template,
+    substitute_binding,
+    validate_template_scope,
+)
 
 _BINDING = DimensionValue(value="Sample A", token="sample-a")
 
@@ -109,3 +113,40 @@ def test_selectors_cannot_overwrite_mapping_keys() -> None:
             path=Path("layout.yaml"),
             scope=("sample",),
         )
+
+
+def test_scope_validation_preserves_original_template() -> None:
+    text = "{batch}|{batch.token}|{batch.value}"
+    validate_template_scope(
+        text,
+        path=Path("layout.yaml"),
+        scope=("batch",),
+    )
+    assert text == "{batch}|{batch.token}|{batch.value}"
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("Malformed {", "malformed states placeholder"),
+        ("{batch.slug}", "unknown states selector"),
+        ("{sample.value}", "no states dimension 'sample'"),
+    ],
+)
+def test_scope_validation_uses_existing_placeholder_errors(
+    text: str, message: str
+) -> None:
+    with pytest.raises(SpecError, match=message):
+        validate_template_scope(
+            text,
+            path=Path("layout.yaml"),
+            scope=("batch",),
+        )
+
+
+def test_scope_validation_accepts_literal_text_without_bindings() -> None:
+    validate_template_scope(
+        "Choose a batch }",
+        path=Path("layout.yaml"),
+        scope=(),
+    )

@@ -607,12 +607,15 @@ def _states_html(
     state_ids: Iterator[int],
     placement_colors: _PlacementColors,
 ) -> str:
-    """Every expanded state panel, with escaped raw labels."""
+    """Every expanded state panel, with escaped labels and group title."""
     dimension = escape(entry.dimension)
     kind = escape(entry.kind)
+    title_attr = (
+        f' data-states-title="{escape(entry.title)}"' if entry.title is not None else ""
+    )
     parts = [
         f'<div class="coda-states" data-states-dimension="{dimension}" '
-        f'data-kind="{kind}">'
+        f'data-kind="{kind}"{title_attr}>'
     ]
 
     for panel in entry.panels:

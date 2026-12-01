@@ -233,10 +233,28 @@ tab and another on a Details tab share one report-wide batch selection.
 
 Use different dimension names when selections should be independent.
 
-One selector per dimension appears above the tab content. Its visibility
-follows the displayed tab and selected outer context; its selection does
-not. Moving to a Methods tab with no batch-dependent panels hides the
-batch selector without resetting the batch or removing its URL directive.
+Each relevant states group has a local selector. Groups sharing a
+dimension use the same selection and available shared axis, so changing
+any selector updates the others and the URL.
+
+Use an optional ``title`` to label a group's selector; otherwise it
+uses the dimension name. Titles do not change selection identity, and
+shared groups may use different titles.
+
+Selectors in inactive tabs or outer contexts are hidden without
+resetting the dimension's selection or removing its URL directive.
+
+.. code-block:: yaml
+
+   type: states
+   dimension: batch
+   title: Choose a batch
+   children:
+     - id: core.kpi
+       title: "Mean depth — {batch.value}"
+       parameters:
+         artifact: "org.example.sample_metrics-{batch.token}"
+         key: depth
 
 Shared categorical choices are the union of surviving panel values,
 in first-occurrence order across the document. If one node contains only
@@ -417,6 +435,9 @@ Before distributing a report, check it in the readers' browser:
 * Inspect print preview: all tabs and states should appear, with controls
   and selection feedback hidden.
 * Reveal figures in different states and confirm that they resize.
+* Change a local selector and confirm that other selectors for the
+  same dimension show the same selection. Focus should remain in the
+  group where you made the change.
 
 Build tests and the framework's minimal-DOM JavaScript tests do not
 replace native browser, accessibility, or print checks.

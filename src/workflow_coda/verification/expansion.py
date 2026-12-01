@@ -50,6 +50,7 @@ from typing import Literal
 from pydantic import TypeAdapter, ValidationError
 
 from ..errors import SpecError
+from ..expansion import claim_expanded_key
 from ..manifest import ArtifactId, ArtifactType, JsonValue
 from ..text import DIMENSION_NAME_RE
 
@@ -185,27 +186,6 @@ def identity_token(
     return slugify(raw, dimension=dimension, path=path) if sanitize else raw
 
 
-def _claim_expanded_key(
-    originals: dict[str, str],
-    *,
-    key: str,
-    expanded: str,
-    dimension: str,
-    raw: str,
-    path: Path,
-) -> None:
-    """Reserve one expanded mapping key; never silently overwrite."""
-    if expanded in originals:
-        previous = originals[expanded]
-        raise SpecError(
-            f"{path}: mapping keys {previous!r} and {key!r} both expand "
-            f"to {expanded!r} for dimension {dimension!r} with value "
-            f"{raw!r} — expanded mapping keys must be unique; "
-            "rename a key or fix its template"
-        )
-    originals[expanded] = key
-
-
 def substitute_raw(
     value: JsonValue,
     *,
@@ -250,7 +230,7 @@ def substitute_raw(
             expanded_key = expand_template(
                 key, dimension=dimension, raw=raw, path=path, scope=scope
             )
-            _claim_expanded_key(
+            claim_expanded_key(
                 originals,
                 key=key,
                 expanded=expanded_key,

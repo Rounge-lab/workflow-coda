@@ -6,9 +6,10 @@
  *
  * Initial load and hashchange read the URL without rewriting it.
  * Tab and widget interactions preserve other valid directives.
- * Report-wide selections drive controls relevant to the displayed
- * tabs and selected outer context. Only the controls area is rebuilt;
- * content panels are never removed.
+ * Report-wide selections drive group-local controls relevant to the
+ * displayed tabs and selected outer context. Only enhancement controls
+ * are rebuilt; content panels are never removed.
+ * Control identity and focus are group-local; URL identity is dimensional.
  */
 (function () {
   "use strict";
@@ -27,7 +28,7 @@
   var localPanels = [];
   var missing = [];
   var feedback;
-  var controlsArea = null;
+  var controlsAreas = [];
   var controlInputs = Object.create(null);
   var current;
   var unselectedText = "No selection — all states shown";
@@ -49,6 +50,10 @@
     var parent = wrapper.parentElement;
     var notice = document.createElement("p");
 
+    var controlsArea = document.createElement("div");
+    var title = wrapper.getAttribute("data-states-title");
+    var dimension = wrapper.getAttribute("data-states-dimension");
+
     while (parent) {
       if (parent.classList.contains("coda-state")) {
         ancestors.unshift({
@@ -62,7 +67,8 @@
       parent = parent.parentElement;
     }
     records.push({
-      dimension: wrapper.getAttribute("data-states-dimension"),
+      dimension: dimension,
+      title: title,
       kind: wrapper.getAttribute("data-kind"),
       values: children.map(function (panel) {
         return panel.getAttribute("data-state-value");
@@ -71,6 +77,15 @@
       tabId: tabId
     });
     localPanels.push(children);
+
+    controlsArea.className = "coda-selection-controls";
+    controlsArea.setAttribute("role", "group");
+    controlsArea.setAttribute(
+      "aria-label", title === null ? dimension : title
+    );
+    wrapper.insertBefore(controlsArea, children[0]);
+    controlsAreas.push(controlsArea);
+
     notice.className = "coda-state-missing";
     notice.setAttribute("role", "status");
     wrapper.appendChild(notice);
@@ -82,14 +97,6 @@
   feedback.setAttribute("role", "status");
   feedback.setAttribute("aria-live", "polite");
   panels[0].parentElement.insertBefore(feedback, panels[0]);
-
-  if (wrappers.length) {
-    controlsArea = document.createElement("div");
-    controlsArea.className = "coda-selection-controls";
-    controlsArea.setAttribute("role", "group");
-    controlsArea.setAttribute("aria-label", "Report state selection");
-    panels[0].parentElement.insertBefore(controlsArea, panels[0]);
-  }
 
   function shown(panel, name) {
     if (window.CustomEvent) {
@@ -198,6 +205,10 @@
     );
   }
 
+  function controlId(plan) {
+    return "coda-selection-" + plan.recordIndex + "-" + plan.dimension;
+  }
+
   function categoricalControl(plan, container, label) {
     var dropdown = document.createElement("div");
     var button = document.createElement("button");
@@ -209,7 +220,7 @@
     var active = selected >= 0 ? selected : 0;
     var search = "";
     var searchTimer = null;
-    var id = "coda-selection-" + plan.dimension;
+    var id = controlId(plan);
     var labelId = id + "-label";
     var valueId = id + "-value";
     var listId = id + "-list";
@@ -265,7 +276,7 @@
     }
 
     function choose(index) {
-      // selectValue rebuilds the controls and restores focus by dimension.
+      // selectValue rebuilds local controls and restores this group's focus.
       close();
       selectValue(plan.dimension, plan.values[index]);
     }
@@ -379,7 +390,7 @@
     input.step = "1";
     input.value = String(position);
     output.className = "coda-selection-value";
-    output.id = "coda-selection-value-" + plan.dimension;
+    output.id = controlId(plan) + "-output";
     input.setAttribute("aria-describedby", output.id);
 
     range.className = "coda-range";
@@ -439,47 +450,55 @@
   }
 
   function updateControls() {
-    var focusedDimension = null;
+    var focusedRecord = null;
     var nextInputs = Object.create(null);
 
-    if (controlsArea === null) {
-      return;
-    }
-    Object.keys(controlInputs).forEach(function (dimension) {
-      if (controlInputs[dimension] === document.activeElement) {
-        focusedDimension = dimension;
+    Object.keys(controlInputs).forEach(function (recordIndex) {
+      if (controlInputs[recordIndex] === document.activeElement) {
+        focusedRecord = recordIndex;
       }
     });
 
-    // This area contains enhancement chrome only, never report content.
-    controlsArea.replaceChildren();
+    // These areas contain enhancement chrome only, never report content.
+    controlsAreas.forEach(function (area) {
+      area.replaceChildren();
+      area.classList.remove("coda-selection-controls--visible");
+    });
+
     current.controls.forEach(function (plan) {
+      var area = controlsAreas[plan.recordIndex];
       var container = document.createElement("div");
       var label = document.createElement("label");
       var input;
-      var id = "coda-selection-" + plan.dimension;
+      var id = controlId(plan);
 
       container.className = "coda-selection-control";
-      label.textContent = plan.dimension;
+      label.textContent = plan.title;
       label.setAttribute("for", id);
       container.appendChild(label);
+
       if (plan.kind === "ordered") {
         input = orderedControl(plan, container);
       } else {
         input = categoricalControl(plan, container, label);
       }
+
       input.id = id;
       input.setAttribute("data-selection-dimension", plan.dimension);
-      controlsArea.appendChild(container);
-      nextInputs[plan.dimension] = input;
+      input.setAttribute(
+        "data-selection-record", String(plan.recordIndex)
+      );
+
+      area.appendChild(container);
+      area.classList.add("coda-selection-controls--visible");
+      nextInputs[plan.recordIndex] = input;
     });
-    controlsArea.classList.toggle(
-      "coda-selection-controls--visible", current.controls.length > 0
-    );
+
     controlInputs = nextInputs;
-    if (focusedDimension !== null) {
-      if (controlInputs[focusedDimension]) {
-        controlInputs[focusedDimension].focus();
+
+    if (focusedRecord !== null) {
+      if (controlInputs[focusedRecord]) {
+        controlInputs[focusedRecord].focus();
       } else {
         fallbackFocus();
       }

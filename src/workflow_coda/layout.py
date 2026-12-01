@@ -21,7 +21,7 @@ into ratio-given columns, ``card`` groups its children in an
 optionally titled box with its own arrangement, ``diagnostics``
 places the report's diagnostics panel, and ``states`` expands its
 children once per value of a dimension's axis — declared in the file
-or derived from the manifest at build time.
+or selected from the manifest's named dimension catalog at build time.
 Nodes nest — a tab's list and the children of rows, grids, cards,
 and states all speak the same grammar — so layouts compose the way
 frames do in a design tool.  Tabs are the report's navigation: the
@@ -436,6 +436,17 @@ class StatesNode(BaseModel):
     dimension: Annotated[str, AfterValidator(_require_dimension_name)]
     """The family's dimension — the placeholder name its children's
     strings carry, e.g. ``batch``."""
+
+    title: VisibleText | None = None
+    """Optional label for this group's local selector.
+
+    Omitted or ``null`` uses the dimension name. The title is
+    presentation only: groups sharing a dimension may use different
+    titles without changing their shared selection.
+
+    Nested titles may use enclosing states bindings, but not the
+    group's own binding.
+    """
 
     kind: StatesKind = "categorical"
     """What the axis values are: ``categorical`` peers (the default)

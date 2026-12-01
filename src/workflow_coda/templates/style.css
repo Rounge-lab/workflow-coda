@@ -295,9 +295,9 @@ body {
   margin: 0 0 0.75rem;
 }
 
-/* States ship complete and stacked. These group boxes contain report
-   content, not controls. The controller uses their dimension/value
-   markers for selection; selection.css owns enhancement and controls. */
+/* States ship complete and stacked. Enhancement adds a local selector
+   to each relevant group. Dimension/value markers coordinate global
+   selection; selection.css owns controls and visibility rules. */
 .coda-states {
   margin: 1rem 0;
 }
