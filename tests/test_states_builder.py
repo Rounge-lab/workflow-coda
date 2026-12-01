@@ -673,3 +673,24 @@ def test_states_rejects_expanded_parameter_key_collisions(
     assert str(error).count(str(tmp_path / "states.yaml")) == 1
     assert "mapping keys '{batch}' and 'A'" in str(error)
     assert "both expand to 'A'" in str(error)
+
+
+def test_builder_uses_selectors_and_preserves_original_panel_label(
+    tmp_path: Path,
+) -> None:
+    document = _build(
+        tmp_path,
+        _states(
+            children=[
+                _placement(
+                    title="{batch}|{batch.token}|{batch.value}",
+                )
+            ]
+        ),
+        dimensions={
+            "batch": [{"value": "Batch A", "token": "batch-a"}],
+        },
+    )
+    (panel,) = _only_states(document).panels
+    assert panel.value == "Batch A"
+    assert _only_component(panel).title == "batch-a|batch-a|Batch A"

@@ -58,6 +58,7 @@ from .drivers import (
     run_verify,
 )
 from .engine import verify_artifact_file
+from .expansion import _claim_expanded_key
 from .spec import (
     SpecArtifact,
     SpecProducer,
@@ -66,6 +67,7 @@ from .spec import (
 )
 
 __all__ = [
+    "_claim_expanded_key",
     "SpecArtifact",
     "SpecProducer",
     "VerifyOutcome",

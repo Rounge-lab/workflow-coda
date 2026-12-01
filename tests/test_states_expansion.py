@@ -1,0 +1,111 @@
+from pathlib import Path
+
+import pytest
+
+from workflow_coda.errors import SpecError
+from workflow_coda.manifest import DimensionValue
+from workflow_coda.states_expansion import expand_template, substitute_binding
+
+_BINDING = DimensionValue(value="Sample A", token="sample-a")
+
+
+def _expand(text: str) -> str:
+    return expand_template(
+        text,
+        dimension="sample",
+        binding=_BINDING,
+        path=Path("layout.yaml"),
+        scope=("sample", "batch"),
+    )
+
+
+def test_selectors_use_recorded_binding() -> None:
+    assert _expand("{sample}|{sample.token}|{sample.value}") == (
+        "sample-a|sample-a|Sample A"
+    )
+
+
+def test_other_scoped_dimension_preserves_all_selectors() -> None:
+    text = "{batch}|{batch.token}|{batch.value}"
+    assert _expand(text) == text
+
+
+def test_lone_closing_brace_is_literal() -> None:
+    assert _expand("Sample }") == "Sample }"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{",
+        "{sample",
+        "{sample.}",
+        "{sample.value.extra}",
+        "{{sample}}",
+    ],
+)
+def test_malformed_placeholder_is_rejected(text: str) -> None:
+    with pytest.raises(SpecError, match="malformed states placeholder"):
+        _expand(text)
+
+
+@pytest.mark.parametrize("text", ["{sample.slug}", "{batch.slug}"])
+def test_unknown_selector_is_rejected_even_for_pending_dimension(text: str) -> None:
+    with pytest.raises(SpecError, match="unknown states selector"):
+        _expand(text)
+
+
+def test_unbound_dimension_is_rejected() -> None:
+    with pytest.raises(SpecError, match="no states dimension 'other'"):
+        _expand("{other.value}")
+
+
+def test_replacement_text_is_not_reexpanded_in_same_round() -> None:
+    binding = DimensionValue(value="{other}", token="sample-a")
+    assert (
+        expand_template(
+            "{sample.value}",
+            dimension="sample",
+            binding=binding,
+            path=Path("layout.yaml"),
+            scope=("sample",),
+        )
+        == "{other}"
+    )
+
+
+def test_json_expansion_preserves_non_string_leaves() -> None:
+    assert substitute_binding(
+        {
+            "{sample.token}": [
+                "{sample.value}",
+                {"label": "{sample}"},
+                12,
+                True,
+                None,
+            ]
+        },
+        dimension="sample",
+        binding=_BINDING,
+        path=Path("layout.yaml"),
+        scope=("sample",),
+    ) == {
+        "sample-a": [
+            "Sample A",
+            {"label": "sample-a"},
+            12,
+            True,
+            None,
+        ]
+    }
+
+
+def test_selectors_cannot_overwrite_mapping_keys() -> None:
+    with pytest.raises(SpecError, match="both expand to 'sample-a'"):
+        substitute_binding(
+            {"nested": [{"{sample}": 1, "{sample.token}": 2}]},
+            dimension="sample",
+            binding=_BINDING,
+            path=Path("layout.yaml"),
+            scope=("sample",),
+        )

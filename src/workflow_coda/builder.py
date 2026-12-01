@@ -89,6 +89,7 @@ from .report import (
     StatePanel,
     StatesEntry,
 )
+from .states_expansion import expand_template, substitute_binding
 from .theme import (
     DEFAULT_THEME_PAIR,
     Theme,
@@ -97,11 +98,7 @@ from .theme import (
     load_bundled_theme,
     load_theme,
 )
-from .verification.expansion import (
-    _claim_expanded_key,
-    expand_template,
-    substitute_raw,
-)
+from .verification import _claim_expanded_key
 
 _DIMENSION_AXIS_CHECK: TypeAdapter[DimensionAxis] = TypeAdapter(DimensionAxis)
 
@@ -568,13 +565,15 @@ def _expand_all(
     nodes: tuple[LayoutNode, ...],
     *,
     dimension: str,
-    raw: str,
+    binding: DimensionValue,
     bound: tuple[str, ...],
     path: Path,
 ) -> tuple[LayoutNode, ...]:
     """One substitution round over every child, in order."""
     return tuple(
-        _expand_node(child, dimension=dimension, raw=raw, bound=bound, path=path)
+        _expand_node(
+            child, dimension=dimension, binding=binding, bound=bound, path=path
+        )
         for child in nodes
     )
 
@@ -583,7 +582,7 @@ def _expand_markdown_text(
     text: str,
     *,
     dimension: str,
-    raw: str,
+    binding: DimensionValue,
     bound: tuple[str, ...],
     path: Path,
 ) -> str:
@@ -601,7 +600,7 @@ def _expand_markdown_text(
             expand_template(
                 text[cursor : match.start()],
                 dimension=dimension,
-                raw=raw,
+                binding=binding,
                 path=path,
                 scope=bound,
             )
@@ -612,7 +611,7 @@ def _expand_markdown_text(
         expand_template(
             text[cursor:],
             dimension=dimension,
-            raw=raw,
+            binding=binding,
             path=path,
             scope=bound,
         )
@@ -624,7 +623,7 @@ def _expand_parameters(
     placement: ComponentPlacement,
     *,
     dimension: str,
-    raw: str,
+    binding: DimensionValue,
     bound: tuple[str, ...],
     path: Path,
 ) -> dict[str, JsonValue]:
@@ -640,23 +639,23 @@ def _expand_parameters(
     originals: dict[str, str] = {}
     for key, value in placement.parameters.items():
         expanded_key = expand_template(
-            key, dimension=dimension, raw=raw, path=path, scope=bound
+            key, dimension=dimension, binding=binding, path=path, scope=bound
         )
         _claim_expanded_key(
             originals,
             key=key,
             expanded=expanded_key,
             dimension=dimension,
-            raw=raw,
+            raw=binding.value,
             path=path,
         )
         if placement.id == "core.markdown" and key == "text" and isinstance(value, str):
             expanded_value: JsonValue = _expand_markdown_text(
-                value, dimension=dimension, raw=raw, bound=bound, path=path
+                value, dimension=dimension, binding=binding, bound=bound, path=path
             )
         else:
-            expanded_value = substitute_raw(
-                value, dimension=dimension, raw=raw, path=path, scope=bound
+            expanded_value = substitute_binding(
+                value, dimension=dimension, binding=binding, path=path, scope=bound
             )
         parameters[expanded_key] = expanded_value
     return parameters
@@ -666,7 +665,7 @@ def _expand_placement(
     placement: ComponentPlacement,
     *,
     dimension: str,
-    raw: str,
+    binding: DimensionValue,
     bound: tuple[str, ...],
     path: Path,
 ) -> ComponentPlacement:
@@ -678,13 +677,17 @@ def _expand_placement(
     """
     title = (
         expand_template(
-            placement.title, dimension=dimension, raw=raw, path=path, scope=bound
+            placement.title,
+            dimension=dimension,
+            binding=binding,
+            path=path,
+            scope=bound,
         )
         if placement.title is not None
         else None
     )
     parameters = _expand_parameters(
-        placement, dimension=dimension, raw=raw, bound=bound, path=path
+        placement, dimension=dimension, binding=binding, bound=bound, path=path
     )
     return placement.model_copy(update={"title": title, "parameters": parameters})
 
@@ -693,7 +696,7 @@ def _expand_states_node(
     node: StatesNode,
     *,
     dimension: str,
-    raw: str,
+    binding: DimensionValue,
     bound: tuple[str, ...],
     path: Path,
 ) -> StatesNode:
@@ -708,14 +711,14 @@ def _expand_states_node(
                 value=expand_template(
                     entry.value,
                     dimension=dimension,
-                    raw=raw,
+                    binding=binding,
                     path=path,
                     scope=bound,
                 ),
                 token=expand_template(
                     entry.token,
                     dimension=dimension,
-                    raw=raw,
+                    binding=binding,
                     path=path,
                     scope=bound,
                 ),
@@ -731,7 +734,7 @@ def _expand_states_node(
             "children": _expand_all(
                 node.children,
                 dimension=dimension,
-                raw=raw,
+                binding=binding,
                 bound=bound,
                 path=path,
             ),
@@ -743,13 +746,14 @@ def _expand_node(
     node: LayoutNode,
     *,
     dimension: str,
-    raw: str,
+    binding: DimensionValue,
     bound: tuple[str, ...],
     path: Path,
 ) -> LayoutNode:
-    """One substitution round over a copy of *node*: *raw* replaces
-    every ``{dimension}`` in the subtree's free string leaves.
+    """One substitution round over this dimension's free strings.
 
+    Bare placeholders and '.token' select the recorded token;
+    '.value' selects the original source value.
     The decided architecture, one round per states node: this round
     substitutes exactly its own dimension across the whole subtree
     — placement titles, parameter keys and values, card titles,
@@ -764,20 +768,24 @@ def _expand_node(
     """
     if isinstance(node, ComponentPlacement):
         return _expand_placement(
-            node, dimension=dimension, raw=raw, bound=bound, path=path
+            node, dimension=dimension, binding=binding, bound=bound, path=path
         )
     if isinstance(node, (RowNode, GridLayout)):
         return node.model_copy(
             update={
                 "children": _expand_all(
-                    node.children, dimension=dimension, raw=raw, bound=bound, path=path
+                    node.children,
+                    dimension=dimension,
+                    binding=binding,
+                    bound=bound,
+                    path=path,
                 )
             }
         )
     if isinstance(node, CardNode):
         title = (
             expand_template(
-                node.title, dimension=dimension, raw=raw, path=path, scope=bound
+                node.title, dimension=dimension, binding=binding, path=path, scope=bound
             )
             if node.title is not None
             else None
@@ -786,13 +794,17 @@ def _expand_node(
             update={
                 "title": title,
                 "children": _expand_all(
-                    node.children, dimension=dimension, raw=raw, bound=bound, path=path
+                    node.children,
+                    dimension=dimension,
+                    binding=binding,
+                    bound=bound,
+                    path=path,
                 ),
             }
         )
     if isinstance(node, StatesNode):
         return _expand_states_node(
-            node, dimension=dimension, raw=raw, bound=bound, path=path
+            node, dimension=dimension, binding=binding, bound=bound, path=path
         )
     assert isinstance(node, DiagnosticsNode)  # the node union is exhausted
     return node
@@ -803,7 +815,8 @@ def _walk_states(
 ) -> StatesEntry | None:
     """Expand one panel per resolved value/token binding.
 
-    Bare placeholders currently substitute the address token.
+    Bare placeholders and '.token' substitute the recorded address
+    token; '.value' substitutes original source text.
     Panel labels retain the original value. Missing catalog dimensions,
     invalid expanded axes, and conflicting explicit bindings fail under
     the layout-error family.
@@ -822,7 +835,7 @@ def _walk_states(
                 expanded = _expand_node(
                     child,
                     dimension=node.dimension,
-                    raw=binding.token,
+                    binding=binding,
                     bound=bound,
                     path=state.layout_path,
                 )
