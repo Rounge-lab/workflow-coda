@@ -418,37 +418,57 @@ tabs:
         title: Selector inspection
         parameters:
           text: |
-            Switch each selector. The categorical selector should show one
-            list value at a time; the ordered selector should use a slider.
-            Check the URL, reload, browser history behavior, keyboard access,
-            and the report without JavaScript if practical.
+            The categorical selector should display List A and List B,
+            not list-a and list-b. The ordered slider should display
+            Sample 2 and Sample 10, in that declared order.
+
+            Compare each heading and caption: human-readable values
+            should appear in display text, while captions also expose
+            the address token used to resolve the artifact.
+
+            Check the URL: state selections use the original values,
+            URL-encoded where necessary, not the address tokens.
+            Reload and verify that the selection is restored.
+
+            Check keyboard access and the report without JavaScript
+            if practical. Without JavaScript, all panels should appear.
 
       - type: states
         dimension: sample
+        title: Choose a list
         kind: categorical
-        values: [list-a, list-b]
+        axis:
+          - value: "List A"
+            token: list-a
+          - value: "List B"
+            token: list-b
         children:
           - type: card
-            title: "Categorical selection: {sample}"
+            title: "Categorical selection: {sample.value}"
             children:
               - id: core.kpi
-                title: "Value for {sample}"
+                title: "Value for {sample.value}"
                 parameters:
-                  artifact: "org.example.list.{sample}"
+                  artifact: "org.example.list.{sample.token}"
                   key: value
-                  caption: List A is 11; List B is 22.
+                  caption: "Display: {sample.value}; token: {sample.token}. List A is 11; List B is 22."
 
       - type: states
         dimension: point
+        title: Choose a point
         kind: ordered
-        values: [sample2, sample10]
+        axis:
+          - value: "Sample 2"
+            token: sample-2
+          - value: "Sample 10"
+            token: sample-10
         children:
           - id: core.kpi
-            title: "Ordered selection: {point}"
+            title: "Ordered selection: {point.value}"
             parameters:
-              artifact: "org.example.glob.{point}"
+              artifact: "org.example.glob.{point.token}"
               key: value
-              caption: The slider should retain this declared order.
+              caption: "Display: {point.value}; token: {point.token}. The slider should retain the declared order."
 
   - title: Prose
     components:

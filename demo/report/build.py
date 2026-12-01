@@ -20,9 +20,13 @@ def write_text(path: str, content: str) -> None:
 
 
 def run(*args: str) -> None:
+    """Run the CLI, preserving diagnostics and stopping cleanly on failure."""
     command = ["workflow-coda", *args]
     print("+", " ".join(command), flush=True)
-    subprocess.run(command, cwd=BUILD, check=True)
+
+    completed = subprocess.run(command, cwd=BUILD, check=False)
+    if completed.returncode != 0:
+        raise SystemExit(completed.returncode)
 
 
 def main() -> None:
@@ -126,7 +130,7 @@ def main() -> None:
             json.dumps({"value": value}) + "\n",
         )
 
-    for name, value in (("sample2", 2), ("sample10", 10)):
+    for name, value in (("Sample 2", 2), ("Sample 10", 10)):
         write_text(
             f"glob/{name}.json",
             json.dumps({"value": value}) + "\n",
