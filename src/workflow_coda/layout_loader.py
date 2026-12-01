@@ -44,7 +44,7 @@ from pydantic_core import ErrorDetails
 
 from .artifact_store import JsonValue
 from .core.markdown_variables import MARKDOWN_VARIABLE_RE
-from .errors import LayoutError
+from .errors import LayoutError, SpecError
 from .layout import (
     LAYOUT_SCHEMA_VERSION,
     CardNode,
@@ -54,6 +54,7 @@ from .layout import (
     ReportLayout,
     StatesNode,
 )
+from .states_expansion import validate_template_scope
 from .yaml_loader import (
     UniqueKeySafeLoader as UniqueKeySafeLoader,
 )
@@ -198,6 +199,33 @@ def _reject_brace_json(node: JsonValue, where: str, path: Path) -> None:
             _reject_brace_json(value, f"{where}[{key!r}]", path)
 
 
+def _validate_states_title(
+    node: StatesNode,
+    where: str,
+    path: Path,
+    scope: tuple[str, ...],
+) -> None:
+    """Validate the original group title against enclosing bindings.
+
+    The group's own dimension becomes available only to its children.
+    Checking before expansion avoids interpreting replacement text as
+    author-written placeholder syntax.
+    """
+    if node.title is None:
+        return
+
+    try:
+        validate_template_scope(node.title, path=path, scope=scope)
+    except SpecError as e:
+        detail = str(e).removeprefix(f"{path}: ")
+        raise LayoutError(
+            f"{path}: {where}'s states title: {detail}; "
+            "a states title labels the whole group and may use only "
+            "enclosing states dimensions, not a binding introduced "
+            "by this group"
+        ) from e
+
+
 def _walk_orphan(node: LayoutNode, where: str, path: Path) -> None:
     """Outside states: rendered strings and ids refuse orphan ``{``.
 
@@ -221,8 +249,14 @@ def _walk_orphan(node: LayoutNode, where: str, path: Path) -> None:
                 _reject_brace_json(value, parameter_where, path)
         return
     if isinstance(node, StatesNode):
+        _validate_states_title(node, where, path, ())
         for index, child in enumerate(node.children):
-            _walk_scoped(child, f"{where}.children[{index}]", path)
+            _walk_scoped(
+                child,
+                f"{where}.children[{index}]",
+                path,
+                scope=(node.dimension,),
+            )
         return
     if isinstance(node, DiagnosticsNode):
         return
@@ -232,21 +266,38 @@ def _walk_orphan(node: LayoutNode, where: str, path: Path) -> None:
         _walk_orphan(child, f"{where}.children[{index}]", path)
 
 
-def _walk_scoped(node: LayoutNode, where: str, path: Path) -> None:
-    """Inside a states subtree, only ids refuse ``{``.
+def _walk_scoped(
+    node: LayoutNode,
+    where: str,
+    path: Path,
+    *,
+    scope: tuple[str, ...],
+) -> None:
+    """Inside states, check ids and original states-title scope.
 
-    Free strings are the template's territory — the engine teaches
-    scope at build — and a nested states node owns its own subtree's
-    scope, so the walk recurses through every composition but never
-    checks a free string again.
+    Ordinary template strings retain their existing build-time
+    validation. Group titles are checked against enclosing dimensions
+    before substitution; a group's binding enters scope only for its
+    children.
     """
     if isinstance(node, ComponentPlacement):
         _reject_id_brace(node, where, path)
         return
     if isinstance(node, DiagnosticsNode):
         return
+
+    child_scope = scope
+    if isinstance(node, StatesNode):
+        _validate_states_title(node, where, path, scope)
+        child_scope = scope + (node.dimension,)
+
     for index, child in enumerate(node.children):
-        _walk_scoped(child, f"{where}.children[{index}]", path)
+        _walk_scoped(
+            child,
+            f"{where}.children[{index}]",
+            path,
+            scope=child_scope,
+        )
 
 
 def _reject_orphan_placeholders(layout: ReportLayout, path: Path) -> None:
@@ -316,32 +367,46 @@ def load_layout(path: Path) -> ReportLayout:
             f"(title:, tabs:, ...), but it contains {found}"
         )
     declared_version = parsed.get("schema_version")
+
     if isinstance(declared_version, str) and declared_version != LAYOUT_SCHEMA_VERSION:
-        if declared_version in {"0.1.0", "0.2.0", "0.3.0"}:
-            steps = []
+        if declared_version in {"0.1.0", "0.2.0", "0.3.0", "0.4.0"}:
+            steps: list[str] = []
+
             if declared_version == "0.1.0":
+                steps.append("rename 'sections:' to 'tabs:'")
+                # Retain any other existing 0.1.0 migration steps here.
+
+            if declared_version in {"0.1.0", "0.2.0", "0.3.0"}:
                 steps.append(
-                    "rename 'sections:' to 'tabs:' and remove 'toc:' "
-                    "(tabs are the navigation)"
+                    "if 'theme:' is declared, replace its scalar value "
+                    "with a mapping containing both 'light:' and 'dark:' "
+                    "(e.g. theme: {light: default, dark: default-dark}); "
+                    "omit 'theme:' to use the built-in default pair"
                 )
+
             steps.append(
-                "if 'theme:' is declared, replace its scalar value "
-                "with a mapping containing both 'light:' and 'dark:' "
-                "(e.g. theme: {light: default, dark: default-dark}); "
-                "each selection may also name a custom theme file; "
-                "omit 'theme:' to use the built-in default pair"
+                "for states nodes, omitted 'axis:' now selects the "
+                "manifest dimension named by 'dimension:' rather than "
+                "all artifact types; replace explicit 'values:' with "
+                "'axis:' entries containing 'value:' and 'token:', or "
+                "omit the duplicated axis when the manifest supplies it"
+            )
+            steps.append(
+                "states placeholders '{sample}' and '{sample.token}' "
+                "now select address tokens; use '{sample.value}' for "
+                "original source text"
             )
             steps.append(f'set schema_version: "{LAYOUT_SCHEMA_VERSION}"')
+
             raise LayoutError(
-                f"{path}: this layout declares schema_version "
-                f"{declared_version}, but this workflow-coda reads "
-                f"layout schema {LAYOUT_SCHEMA_VERSION} — migrate "
-                f"the file: {'; '.join(steps)}"
+                f"{path}: the layout declares schema_version "
+                f"{declared_version} — migrate this file: " + "; ".join(steps)
             )
+
         raise LayoutError(
             f"{path}: the layout's schema_version must be "
-            f'"{LAYOUT_SCHEMA_VERSION}", but '
-            f"this file declares {declared_version!r}"
+            f'"{LAYOUT_SCHEMA_VERSION}", but this file '
+            f"declares {declared_version!r}"
         )
     try:
         layout = ReportLayout.model_validate(parsed)

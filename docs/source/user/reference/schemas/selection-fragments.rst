@@ -35,6 +35,12 @@ Keys and values are percent-encoded UTF-8. A literal plus sign is not
 a space. Values are not normalized: ``Run%20A`` and ``run-a`` address
 different values.
 
+State directives identify original panel values, not manifest address
+tokens. For a binding with ``value: "Sample A"`` and
+``token: sample-a``, select it with ``state.sample=Sample%20A``.
+The token is used for build-time artifact addressing and does not
+replace the selection value.
+
 A directive splits at its first ``=``. Unknown keys, invalid
 dimension names, duplicate keys, empty values, and malformed percent
 encoding produce feedback. A tab or state dimension may be selected at

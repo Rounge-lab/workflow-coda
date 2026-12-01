@@ -16,12 +16,13 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from .artifact import ArtifactDeclaration
+from .dimensions import DimensionCatalog
 from .types import NonEmptyStr
 
 # Manifest envelope contract versions accepted by the report framework
-type ManifestSchemaVersion = Literal["0.4.0"]
+type ManifestSchemaVersion = Literal["0.5.0"]
 
-MANIFEST_SCHEMA_VERSION: Final[ManifestSchemaVersion] = "0.4.0"
+MANIFEST_SCHEMA_VERSION: Final[ManifestSchemaVersion] = "0.5.0"
 """The manifest envelope contract version this framework reads and
 writes — the axis's single source of truth.  The loader's version
 pre-check, the core plugin's declared support, the manifest
@@ -74,6 +75,17 @@ class ReportManifest(BaseModel):
 
     artifacts: tuple[ArtifactDeclaration, ...]
     """Artifact entries in declaration order. May be empty ([]) for a partial run."""
+
+    dimensions: DimensionCatalog
+    """Ordered dimension catalogs declared for this accumulated run.
+
+    Required even when empty: {} means no families have declared
+    dimensions. Each present dimension has a non-empty ordered axis
+    with unique original values and replacement tokens.
+
+    Membership is independent of artifact availability or verification
+    success. The in-memory catalog is immutable and hashable.
+    """
 
     @field_validator("artifacts")
     @classmethod

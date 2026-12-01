@@ -18,6 +18,7 @@ from workflow_coda.layout import (
     MissingPolicy,
     ReportLayout,
     RowNode,
+    StatesNode,
     ThemeSelection,
     UnavailablePolicy,
 )
@@ -492,7 +493,7 @@ def test_schema_version_is_required_and_must_be_known() -> None:
     with pytest.raises(ValidationError, match="schema_version"):
         ReportLayout.model_validate(payload)
 
-    for version in ("9.9.9", "0.3.0", "0.2.0", "0.1.0"):
+    for version in ("9.9.9", "0.4.0", "0.3.0", "0.2.0", "0.1.0"):
         with pytest.raises(
             ValidationError,
             match=f"Input should be '{LAYOUT_SCHEMA_VERSION}'",
@@ -747,3 +748,114 @@ def test_version_is_optional_and_round_trips() -> None:
 def test_version_requires_visible_text() -> None:
     with pytest.raises(ValidationError, match="must contain visible text"):
         ReportLayout.model_validate(make_layout_payload(version="  "))
+
+
+# ---------------------------------------------------------------------------
+# StatesNode
+# ---------------------------------------------------------------------------
+
+
+def test_states_axis_uses_manifest_entry_shape() -> None:
+    layout = layout_with(
+        [
+            {
+                "title": "Samples",
+                "components": [
+                    {
+                        "type": "states",
+                        "dimension": "sample",
+                        "axis": [
+                            {"value": "Sample B", "token": "sample-b"},
+                            {"value": "Sample A", "token": "sample-a"},
+                        ],
+                        "children": [kpi()],
+                    }
+                ],
+            }
+        ]
+    )
+    (node,) = layout.tabs[0].components
+    assert isinstance(node, StatesNode)
+    assert node.axis is not None
+    assert [(entry.value, entry.token) for entry in node.axis] == [
+        ("Sample B", "sample-b"),
+        ("Sample A", "sample-a"),
+    ]
+
+
+def test_states_omitted_axis_is_unresolved_at_model_boundary() -> None:
+    layout = layout_with(
+        [
+            {
+                "title": "Samples",
+                "components": [
+                    {
+                        "type": "states",
+                        "dimension": "sample",
+                        "children": [kpi()],
+                    }
+                ],
+            }
+        ]
+    )
+    (node,) = layout.tabs[0].components
+    assert isinstance(node, StatesNode)
+    assert node.axis is None
+
+
+@pytest.mark.parametrize(
+    "axis",
+    [
+        [],
+        ["Sample A"],
+        [{"value": "Sample A"}],
+        [{"token": "sample-a"}],
+        [{"value": " ", "token": "sample-a"}],
+        [{"value": "Sample A", "token": " "}],
+        [
+            {"value": "Sample A", "token": "a"},
+            {"value": "Sample A", "token": "b"},
+        ],
+        [
+            {"value": "Sample A", "token": "a"},
+            {"value": "Sample B", "token": "a"},
+        ],
+        [{"value": "Sample A", "token": "a", "label": "A"}],
+    ],
+)
+def test_states_explicit_axis_reuses_catalog_validation(axis: JsonValue) -> None:
+    with pytest.raises(ValidationError):
+        layout_with(
+            [
+                {
+                    "title": "Samples",
+                    "components": [
+                        {
+                            "type": "states",
+                            "dimension": "sample",
+                            "axis": axis,
+                            "children": [kpi()],
+                        }
+                    ],
+                }
+            ]
+        )
+
+
+def test_states_old_values_field_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        layout_with(
+            [
+                {
+                    "title": "Samples",
+                    "components": [
+                        {
+                            "type": "states",
+                            "dimension": "sample",
+                            "values": ["Sample A"],
+                            "children": [kpi()],
+                        }
+                    ],
+                }
+            ]
+        )

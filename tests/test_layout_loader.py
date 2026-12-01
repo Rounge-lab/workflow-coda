@@ -384,3 +384,21 @@ def test_member_violations_inside_a_composition_name_the_node(tmp_path: Path) ->
         + ".*not a component id",
     ):
         load_layout(write_layout(tmp_path, text))
+
+
+# Migration
+
+
+def test_0_4_0_layout_is_taught_states_catalog_migration(tmp_path: Path) -> None:
+    text = MINIMAL_YAML.replace(f'"{LAYOUT_SCHEMA_VERSION}"', '"0.4.0"')
+    with pytest.raises(LayoutError) as excinfo:
+        load_layout(write_layout(tmp_path, text))
+
+    message = str(excinfo.value)
+    assert "declares schema_version 0.4.0" in message
+    assert "manifest dimension named by 'dimension:'" in message
+    assert "replace explicit 'values:' with 'axis:'" in message
+    assert "'value:' and 'token:'" in message
+    assert "'{sample.value}'" in message
+    assert "replace its scalar value" not in message
+    assert f'set schema_version: "{LAYOUT_SCHEMA_VERSION}"' in message

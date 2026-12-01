@@ -1,14 +1,13 @@
-schema_version: "0.4.0"
+schema_version: "0.5.0"
 title: Batch summary
 tabs:
   - title: Headlines
     components:
       - type: states
         dimension: batch
-        values: [a, b]
         children:
           - id: core.kpi
-            title: "Mean depth — batch {batch}"
+            title: "Mean depth — batch {batch.value}"
             parameters:
-              artifact: "org.example.sample_metrics-{batch}"
+              artifact: "org.example.sample_metrics-{batch.token}"
               key: depth

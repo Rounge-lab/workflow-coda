@@ -245,6 +245,7 @@ def load_or_init_manifest(
                     run_id=run_id,
                 ),
                 artifacts=(),
+                dimensions={},
             ),
             True,
         )
@@ -292,6 +293,52 @@ def check_producer_agreement(
         )
 
 
+def check_artifact_agreement(
+    manifest: ReportManifest,
+    *,
+    id: ArtifactId,
+    type: ArtifactType,
+    module_id: NonEmptyStr | None,
+) -> ArtifactDeclaration | None:
+    """Preflight placement identity without reading artifact bytes.
+
+    Return the resident declaration for an update, or None for an append.
+    Placement also calls this helper so direct callers keep the same laws.
+    """
+    resident = next((a for a in manifest.artifacts if a.id == id), None)
+    if resident is not None:
+        if resident.type != type:
+            raise ManifestError(
+                f"the id {id!r} is already declared in the "
+                f"manifest as type {resident.type!r}, but this "
+                f"verification declares it as {type!r} — an "
+                "update repeats the same type; use a new id for a new "
+                "artifact type"
+            )
+        if (
+            module_id is not None
+            and resident.module_id is not None
+            and module_id != resident.module_id
+        ):
+            raise ManifestError(
+                f"artifact {id!r} already records module "
+                f"{resident.module_id!r}, but this verification declares "
+                f"{module_id!r} — a rerun must preserve module "
+                "attribution; rebuild the manifest to reassign ownership"
+            )
+        return resident
+
+    collision = next((a for a in manifest.artifacts if a.type == type), None)
+    if collision is not None:
+        raise ManifestError(
+            f"the report framework resolves artifacts by type, and the "
+            f"manifest already declares type {type!r} as "
+            f"artifact {collision.id!r} — a second id for one type is "
+            f"ambiguous; give {id!r} a different type"
+        )
+    return None
+
+
 def apply_artifact_declaration(
     manifest: ReportManifest, declaration: ArtifactDeclaration
 ) -> tuple[ReportManifest, Literal["appended", "updated"]]:
@@ -310,27 +357,13 @@ def apply_artifact_declaration(
     module may annotate an unattributed artifact, but cannot silently
     replace an existing module attribution.
     """
-    resident = next((a for a in manifest.artifacts if a.id == declaration.id), None)
+    resident = check_artifact_agreement(
+        manifest,
+        id=declaration.id,
+        type=declaration.type,
+        module_id=declaration.module_id,
+    )
     if resident is not None:
-        if resident.type != declaration.type:
-            raise ManifestError(
-                f"the id {declaration.id!r} is already declared in the "
-                f"manifest as type {resident.type!r}, but this "
-                f"verification declares it as {declaration.type!r} — an "
-                "update repeats the same type; use a new id for a new "
-                "artifact type"
-            )
-        if (
-            declaration.module_id is not None
-            and resident.module_id is not None
-            and declaration.module_id != resident.module_id
-        ):
-            raise ManifestError(
-                f"artifact {declaration.id!r} already records module "
-                f"{resident.module_id!r}, but this verification declares "
-                f"{declaration.module_id!r} — a rerun must preserve module "
-                "attribution; rebuild the manifest to reassign ownership"
-            )
         if declaration.module_id is None and resident.module_id is not None:
             declaration = declaration.model_copy(
                 update={"module_id": resident.module_id}
@@ -339,16 +372,7 @@ def apply_artifact_declaration(
             declaration if a.id == declaration.id else a for a in manifest.artifacts
         )
         return manifest.model_copy(update={"artifacts": artifacts}), "updated"
-    collision = next(
-        (a for a in manifest.artifacts if a.type == declaration.type), None
-    )
-    if collision is not None:
-        raise ManifestError(
-            f"the report framework resolves artifacts by type, and the "
-            f"manifest already declares type {declaration.type!r} as "
-            f"artifact {collision.id!r} — a second id for one type is "
-            f"ambiguous; give {declaration.id!r} a different type"
-        )
+
     return (
         manifest.model_copy(update={"artifacts": manifest.artifacts + (declaration,)}),
         "appended",

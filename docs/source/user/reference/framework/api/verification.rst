@@ -16,4 +16,4 @@ claims and require supplied values to match the resident manifest.
 
 .. automodule:: workflow_coda.verification
    :members:
-   :exclude-members: model_config
+   :exclude-members: model_config, _claim_expanded_key

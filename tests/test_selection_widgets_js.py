@@ -1,11 +1,11 @@
 """Executable selector-planning tests.
 
-Selection is global; control visibility is tab- and context-local.
-The widget planner is unregistered during this bounded step.
+Selection and available axes are global; controls are group-local.
+Control visibility follows the displayed tab and selected outer context.
 
 Node.js is a test-time runtime, not a report dependency. Skipped
 tests do not establish JavaScript correctness. DOM controls and
-focus behavior belong to the subsequent controller integration.
+focus behavior are covered by controller integration tests.
 """
 
 import importlib.resources
@@ -24,6 +24,7 @@ def _record(
     *,
     kind: str = "categorical",
     ancestors: list[dict[str, str]] | None = None,
+    title: str | None = None,
 ) -> dict[str, object]:
     return {
         "dimension": dimension,
@@ -31,6 +32,7 @@ def _record(
         "values": values,
         "ancestors": ancestors or [],
         "tabId": tab_id,
+        "title": title,
     }
 
 
@@ -88,7 +90,9 @@ def test_only_dimensions_relevant_to_the_active_tab_have_controls() -> None:
     controls = _plan(records, "1-results")
     assert controls == [
         {
+            "recordIndex": 0,
             "dimension": "batch",
+            "title": "batch",
             "kind": "categorical",
             "values": ["A", "B"],
             "selected": "A",
@@ -104,7 +108,10 @@ def test_tab_changes_preserve_the_shared_selection_and_global_choices() -> None:
     ]
     first = _plan(records, "1-results", "#state.batch=C")
     second = _plan(records, "2-results", "#state.batch=C")
-    assert first == second
+    assert first[0]["recordIndex"] == 0
+    assert second[0]["recordIndex"] == 1
+    assert first[0]["values"] == second[0]["values"]
+    assert first[0]["selected"] == second[0]["selected"]
     assert first[0]["values"] == ["A", "B", "C"]
     assert first[0]["selected"] == "C"
 
@@ -128,15 +135,27 @@ def test_genuinely_singleton_axis_has_no_selector() -> None:
     assert _plan(records, "1-results") == []
 
 
-def test_repeated_nodes_share_one_control_per_dimension() -> None:
+def test_repeated_nodes_have_local_controls_with_shared_choices() -> None:
     records = [
-        _record("batch", ["B", "A"], "1-results"),
-        _record("batch", ["A", "C"], "1-results"),
+        _record("batch", ["B", "A"], "1-results", title="Summary batch"),
+        _record("batch", ["A", "C"], "1-results", title="Details batch"),
         _record("sample", ["s2", "s1"], "1-results"),
     ]
-    controls = _plan(records, "1-results")
-    assert [control["dimension"] for control in controls] == ["batch", "sample"]
-    assert controls[0]["values"] == ["B", "A", "C"]
+    controls = _plan(records, "1-results", "#state.batch=C")
+
+    assert [control["recordIndex"] for control in controls] == [0, 1, 2]
+    assert [control["dimension"] for control in controls] == [
+        "batch",
+        "batch",
+        "sample",
+    ]
+    assert [control["title"] for control in controls] == [
+        "Summary batch",
+        "Details batch",
+        "sample",
+    ]
+    assert controls[0]["values"] == controls[1]["values"] == ["B", "A", "C"]
+    assert controls[0]["selected"] == controls[1]["selected"] == "C"
 
 
 def test_nested_selector_visibility_follows_outer_context() -> None:
@@ -180,7 +199,9 @@ def test_nested_choices_preserve_unavailable_explicit_selection_as_null() -> Non
         "#state.batch=B&state.sample=a1",
     )
     assert controls[1] == {
+        "recordIndex": 2,
         "dimension": "sample",
+        "title": "sample",
         "kind": "categorical",
         "values": ["b1", "b2"],
         "selected": None,
@@ -205,7 +226,9 @@ def test_ordered_selector_uses_the_resolved_global_axis() -> None:
     controls = _plan(records, "1-results", "#state.step=B")
     assert controls == [
         {
+            "recordIndex": 0,
             "dimension": "step",
+            "title": "step",
             "kind": "ordered",
             "values": ["A", "B", "C"],
             "selected": "B",
@@ -235,3 +258,24 @@ def test_raw_labels_and_distinct_spellings_survive_planning() -> None:
 
 def test_empty_report_has_no_controls() -> None:
     assert _plan([], None) == []
+
+
+def test_stacked_tabs_keep_duplicate_dimension_controls_local() -> None:
+    records = [
+        _record("batch", ["A", "B"], "1-results"),
+        _record("batch", ["B", "C"], "2-results"),
+    ]
+    controls = _plan(records, None, "#state.batch=C")
+
+    assert [control["recordIndex"] for control in controls] == [0, 1]
+    assert [control["selected"] for control in controls] == ["C", "C"]
+    assert all(control["values"] == ["A", "B", "C"] for control in controls)
+
+
+def test_raw_group_title_is_preserved() -> None:
+    title = ' Batch <b>A</b> & "quoted" '
+    controls = _plan(
+        [_record("batch", ["A", "B"], "1-results", title=title)],
+        "1-results",
+    )
+    assert controls[0]["title"] == title

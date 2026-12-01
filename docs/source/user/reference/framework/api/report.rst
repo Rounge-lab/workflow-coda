@@ -45,6 +45,12 @@ Entries and diagnostics
 .. autoclass:: workflow_coda.report.DiagnosticsEntry
    :members:
 
+.. autoclass:: workflow_coda.report.StatePanel
+   :members:
+
+.. autoclass:: workflow_coda.report.StatesEntry
+   :members:
+
 Sections, nodes, and the document
 ----------------------------------
 

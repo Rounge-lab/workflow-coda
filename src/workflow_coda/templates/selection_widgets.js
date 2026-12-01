@@ -1,48 +1,41 @@
 /* workflow-coda selector planning.
  *
- * Records use the selection-policy shape plus tabId, the containing
- * tab panel's id. Policy results supply global, context-dependent
- * axes and selections.
+ * Selection and available axes remain report-wide. Each relevant states
+ * record receives a local control using that shared axis and selection.
  *
- * A selector is locally relevant when an active states node on a
- * displayed tab uses its dimension. Its choices remain global:
- * a locally singleton node still needs access to a shared axis
- * when another selection can hide or restore its content.
+ * Records use the policy shape plus tabId and optional title.
+ * recordIndex identifies the owning states group in the input records.
  *
- * Disabled, empty, and genuinely singleton axes have no widget.
- * A null tab means tabs are stacked; all displayed tabs contribute.
- * A null selection stays null: planning never invents a chosen value.
+ * Disabled, empty, and genuinely singleton shared axes have no widget.
+ * A locally singleton group still offers a shared multi-value axis.
+ * A null tab means tabs are stacked.
  *
- * This helper is inert. The controller owns DOM controls, focus,
- * URL writes, and updates after tab or outer-state changes.
- *
- * Export: window.codaSelectionWidgets.plan(records, result, tabId).
+ * This helper changes no DOM, URL, records, or policy result.
  */
 (function () {
   "use strict";
 
-  function relevant(records, result, dimension, tabId) {
-    return records.some(function (record, index) {
-      return record.dimension === dimension &&
-        result.active[index] &&
-        record.values.length > 0 &&
-        (tabId === null || record.tabId === tabId);
-    });
-  }
-
   function plan(records, result, tabId) {
     var controls = [];
 
-    result.dimensions.forEach(function (dimension) {
+    records.forEach(function (record, index) {
+      var dimension = record.dimension;
       var values = result.axes[dimension];
 
-      if (result.disabled[dimension] || values.length < 2 ||
-          !relevant(records, result, dimension, tabId)) {
+      if (!result.active[index] ||
+          record.values.length === 0 ||
+          (tabId !== null && record.tabId !== tabId) ||
+          result.disabled[dimension] ||
+          values.length < 2) {
         return;
       }
 
       controls.push({
+        recordIndex: index,
         dimension: dimension,
+        title: record.title === null || record.title === undefined
+          ? dimension
+          : record.title,
         kind: result.kinds[dimension],
         values: values.slice(),
         selected: result.selections[dimension]

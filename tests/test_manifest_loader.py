@@ -208,3 +208,19 @@ def test_from_manifest_file_symlink_root_is_real_parent(tmp_path: Path) -> None:
         pytest.skip("symbolic link creation not permitted on this platform")
     store = ArtifactStore.from_manifest_file(link_path)
     assert store.root == real_dir.resolve()
+
+
+def test_previous_envelope_is_rejected_before_dimensions_validation(
+    tmp_path: Path,
+) -> None:
+    payload = make_manifest_payload(schema_version="0.4.0")
+    del payload["dimensions"]
+    path = write_manifest_file(tmp_path, payload)
+
+    with pytest.raises(ManifestError) as excinfo:
+        load_manifest(path)
+
+    message = str(excinfo.value)
+    assert "declares '0.4.0'" in message
+    assert "regenerate" in message
+    assert "Field required" not in message

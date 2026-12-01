@@ -29,6 +29,7 @@ the manifest does not exist yet::
        --type org.example.sample_metrics \
        --format json \
        --schema-version 1.0 \
+       --module-id qc-module \
        --producer-name seq-pipeline \
        --producer-version 1.4.0
 
@@ -41,7 +42,7 @@ and the manifest it wrote:
 .. code-block:: json
 
    {
-     "schema_version": "0.4.0",
+     "schema_version": "0.5.0",
      "producer": {
        "name": "seq-pipeline",
        "version": "1.4.0",
@@ -132,16 +133,16 @@ authoring mistake.
 Families of artifacts: ``for_each``
 -----------------------------------
 
-A pipeline rarely produces single-file outputs. QC files may be produced in
-batches, one results table may be produced per sample, and so on.
-``workflow-coda`` enables users to handle these axes through the spec's
-``for_each`` block. The axis family, the *dimension*, is declared once (e.g.
-``batch`` or ``sample_id``) and the *source* discovers its values.
-``workflow-coda verify``
-expands the block into its concrete members before anything is
-verified: the spec loads as if every block had been written out by
-hand, and the manifest never knows the family existed. ``for_each`` can exist in
-one of three shapes:
+A pipeline rarely produces single-file outputs. QC files may be
+produced in batches, or one results table may be produced per sample.
+The spec's ``for_each`` block describes such a family with a dimension
+name, such as ``batch`` or ``sample_id``, and a source that discovers
+its values.
+
+Spec loading expands the family into concrete artifact declarations
+and records its original values and address tokens in a generated
+dimension catalog. It does not retain an executable ``for_each``
+template. Families have three source shapes:
 
 .. code-block:: yaml
 
@@ -177,11 +178,20 @@ placeholder, the block's own ``{dimension}``; the rest of the
 pattern is the file's literal shape.  The samplesheet is a small
 mapping (``file``, ``column``, and an optional ``sep``).
 
-Each source carries its own order, and the order is the
-declaration order in the manifest. ``values`` remain sorted as written.
-When a samplesheet is provided, samples remain in the same order as declared in
-the samplesheet.  The glob orders values in *natural* order (i.e. ``s2`` before
-``s10``).
+Each source supplies a deterministic order. Explicit ``values`` remain
+in written order. Samplesheet values remain in row order. Glob values
+use natural order, such as ``s2`` before ``s10``.
+
+Families sharing a dimension contribute a first-seen ordered union
+of value/token bindings. For example, sanitized families discovering
+``[S2, S1]`` and ``[S1, S3]`` contribute values ``[S2, S1, S3]`` with
+tokens ``[s2, s1, s3]``. An identical repeated binding appears once
+in the catalog; the concrete artifact families still expand
+independently.
+
+Within one dimension, a value cannot acquire different tokens, and
+different values cannot share a token. Either conflict refuses spec
+loading, even when the concrete artifact ids and types are unique.
 
 A family that discovers no values (an empty list, an empty
 column, a glob matching nothing) aborts at spec load with the
@@ -257,20 +267,42 @@ name on the disk side and the re-formatted slug on the address side:
      }
    }
 
-``sanitize: true`` substitutes the *slug* into ``id:`` and
-``type:`` only.  The slug is lowercase; every run of characters
-outside ``[a-z0-9_-]`` becomes one ``-``; edge hyphens strip; a
-result not starting with a lowercase letter gains an ``s-``
-prefix (``S-42`` slugs to ``s-42``, ``42`` to ``s-42``); a value
-that slugs to nothing teaches.  Ids are addresses,
-never display names: the raw name
-never disappears, it lives on in the artifact's ``path``.
+``sanitize: true`` substitutes the slug into ``id`` and ``type`` only.
+The slug is lowercase; every run of characters outside
+``[a-z0-9_-]`` becomes one hyphen; edge hyphens are removed; and a
+result not starting with a lowercase letter gains an ``s-`` prefix.
+A value that produces an empty slug is rejected.
 
-Two values that expand to the same address refuse the spec load
-together, e.g. ``S-1`` and ``s-1`` under ``sanitize: true``, or a
-value listed twice.  The report side addresses
-each member by its own type: a layout placement names
-``org.example.table-s-1`` directly.
+File paths, criteria, and per-artifact ``module_id`` templates retain
+the raw source value. The generated dimension catalog also preserves
+both forms:
+
+.. code-block:: json
+
+   {
+     "sample_id": [
+       {"value": "S-1", "token": "s-1"},
+       {"value": "S-2", "token": "s-2"}
+     ]
+   }
+
+This is the catalog's shape, not an additional field accepted in
+verification YAML. Spec loading generates it from families.
+
+Report states can display ``{sample_id.value}`` while addressing
+``org.example.table-{sample_id.token}``. Bare ``{sample_id}`` selects
+the recorded token in report states. Verification templates retain
+their separate language and accept only bare placeholders.
+
+Values that produce colliding artifact identities refuse spec loading,
+for example ``S-1`` and ``s-1`` under ``sanitize: true``. Catalog
+binding conflicts are rejected separately, including conflicts across
+families with otherwise unique artifact identities.
+
+The report addresses each concrete artifact by its declared type,
+either directly or through a states template using its recorded
+dimension token. See :doc:`report-authoring` and the
+:doc:`verification spec reference <../reference/schemas/verification-spec>`.
 
 What to check: criteria
 -----------------------

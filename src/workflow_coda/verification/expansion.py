@@ -50,6 +50,7 @@ from typing import Literal
 from pydantic import TypeAdapter, ValidationError
 
 from ..errors import SpecError
+from ..expansion import claim_expanded_key
 from ..manifest import ArtifactId, ArtifactType, JsonValue
 from ..text import DIMENSION_NAME_RE
 
@@ -174,25 +175,15 @@ def slugify(raw: str, *, dimension: str, path: Path) -> str:
     return folded
 
 
-def _claim_expanded_key(
-    originals: dict[str, str],
-    *,
-    key: str,
-    expanded: str,
-    dimension: str,
+def identity_token(
     raw: str,
+    *,
+    sanitize: bool,
+    dimension: str,
     path: Path,
-) -> None:
-    """Reserve one expanded mapping key; never silently overwrite."""
-    if expanded in originals:
-        previous = originals[expanded]
-        raise SpecError(
-            f"{path}: mapping keys {previous!r} and {key!r} both expand "
-            f"to {expanded!r} for dimension {dimension!r} with value "
-            f"{raw!r} — expanded mapping keys must be unique; "
-            "rename a key or fix its template"
-        )
-    originals[expanded] = key
+) -> str:
+    """The replacement token shared by identities and catalog provenance."""
+    return slugify(raw, dimension=dimension, path=path) if sanitize else raw
 
 
 def substitute_raw(
@@ -239,7 +230,7 @@ def substitute_raw(
             expanded_key = expand_template(
                 key, dimension=dimension, raw=raw, path=path, scope=scope
             )
-            _claim_expanded_key(
+            claim_expanded_key(
                 originals,
                 key=key,
                 expanded=expanded_key,
@@ -277,7 +268,12 @@ def identity_value(
     still fit the field grammar — notably, a type template must
     still provide its namespace around the placeholder.
     """
-    token = slugify(raw, dimension=dimension, path=path) if sanitize else raw
+    token = identity_token(
+        raw,
+        sanitize=sanitize,
+        dimension=dimension,
+        path=path,
+    )
     candidate = expand_template(text, dimension=dimension, raw=token, path=path)
     check = _ID_CHECK if kind == "id" else _TYPE_CHECK
     try:

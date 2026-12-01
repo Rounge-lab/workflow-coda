@@ -59,12 +59,12 @@ def _states(
     values: list[str],
     child: dict[str, JsonValue],
 ) -> dict[str, JsonValue]:
-    """One declared states axis containing one template child."""
-    axis: list[JsonValue] = list(values)
+    """Explicit test bindings with identical labels and tokens."""
+    axis: list[JsonValue] = [{"value": value, "token": value} for value in values]
     return {
         "type": "states",
         "dimension": dimension,
-        "values": axis,
+        "axis": axis,
         "children": [child],
     }
 
@@ -409,3 +409,36 @@ def test_expanded_key_cannot_overwrite_markdown_text(
         build_report(path, _store(tmp_path, []), _core_registry())
     assert isinstance(excinfo.value.__cause__, SpecError)
     assert "both expand to 'text'" in str(excinfo.value)
+
+
+def test_markdown_variables_survive_all_states_selectors(
+    tmp_path: Path,
+) -> None:
+    document = _build(
+        tmp_path,
+        {
+            "type": "states",
+            "dimension": "batch",
+            "axis": [{"value": "Batch A", "token": "a"}],
+            "children": [
+                {
+                    "id": "core.markdown",
+                    "parameters": {
+                        "artifact": "org.example.stats-{batch.token}",
+                        "text": (
+                            "{batch.value} ({batch}/{batch.token}): **{{ depth }}**"
+                        ),
+                    },
+                }
+            ],
+        },
+        [("org.example.stats-a", 12.5)],
+    )
+    (states,) = document.tabs[0].nodes
+    assert isinstance(states, StatesEntry)
+    (panel,) = states.panels
+    assert panel.value == "Batch A"
+    (entry,) = panel.children
+    assert isinstance(entry, ComponentEntry)
+    assert "Batch A (a/a): <strong>12.5</strong>" in _rendered_html(entry)
+    _assert_no_plugin_bugs(document)

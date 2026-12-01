@@ -75,24 +75,26 @@ artifacts:
       keys: [value]
 
   - for_each:
-      dimension: sample
+      dimension: sheet
       samplesheet:
         file: samplesheet.tsv
         column: sample_id
     sanitize: true
-    file: "sheet/{sample}.json"
-    id: "sheet_{sample}"
-    type: "org.example.sheet.{sample}"
+    file: "sheet/{sheet}.json"
+    id: "sheet_{sheet}"
+    type: "org.example.sheet.{sheet}"
     format: json
     schema_version: "1.0"
     criteria:
       keys: [value]
 
   - for_each:
-      dimension: sample
-      glob: "glob/{sample}.json"
-    id: "glob_{sample}"
-    type: "org.example.glob.{sample}"
+      dimension: point
+      values: ["Sample 2", "Sample 10"]
+    sanitize: true
+    file: "glob/{point}.json"
+    id: "glob_{point}"
+    type: "org.example.glob.{point}"
     format: json
     schema_version: "1.0"
     criteria:

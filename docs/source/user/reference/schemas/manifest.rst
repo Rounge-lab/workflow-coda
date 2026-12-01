@@ -20,12 +20,17 @@ Envelope
      - Shape and meaning
    * - ``schema_version``
      - yes
-     - The literal ``"0.4.0"``: the manifest envelope version.
+     - The literal ``"0.5.0"``: the manifest envelope version.
        Earlier versions are not read; regenerate them with
        ``workflow-coda verify``.
    * - ``producer``
      - yes
      - Object identifying the producing workflow or application.
+   * - ``dimensions``
+     - yes
+     - Object mapping dimension names to ordered, non-empty lists of
+       value/token bindings. An empty catalog must be written as
+       ``{}``; omission and ``null`` are invalid.
    * - ``artifacts``
      - yes
      - List of artifact declarations, in declaration order. May be
@@ -53,6 +58,68 @@ Producer
    * - ``run_id``
      - no
      - Non-empty string identifying a run.
+
+Dimension catalog
+-----------------
+
+The dimension catalog records the original values and address tokens
+that report states can consume. Dimension names match
+``[a-z][a-z0-9_-]*``.
+
+Each dimension contains a non-empty ordered list of bindings:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Binding key
+     - Required
+     - Shape and meaning
+   * - ``value``
+     - yes
+     - Visible-text string containing the original source value.
+       Used for panel headings and read-time selection.
+   * - ``token``
+     - yes
+     - Visible-text string containing the recorded address token.
+       Used by bare and ``.token`` report placeholders.
+
+Values and tokens must each be unique within a dimension. Unknown
+binding keys are rejected. Case, whitespace, and order are preserved;
+the report builder does not normalize values or recompute tokens.
+
+For example:
+
+.. code-block:: json
+
+   {
+     "sample": [
+       {"value": "Sample B", "token": "sample-b"},
+       {"value": "Sample A", "token": "sample-a"}
+     ]
+   }
+
+A layout states node with ``dimension: sample`` and no explicit
+``axis`` uses these bindings in this order.
+``{sample}`` and ``{sample.token}`` select the token;
+``{sample.value}`` selects the original value.
+
+The catalog does not replace artifact declarations or guarantee that
+an artifact exists, is complete, or can be read. It provides bindings
+for templates; components still address concrete artifact types
+through the artifact store. Catalog lookup does not discover files
+or derive values from artifact-type strings.
+
+A layout may select and reorder catalog entries with an explicit
+axis, but must retain each selected value's recorded token. See
+:doc:`layout`.
+
+Token uniqueness is scoped to each dimension. Different dimensions
+may use the same token.
+
+A token is a substitution fragment, not necessarily a valid
+standalone artifact identifier. For example, ``token: "1"`` is
+valid. The complete address produced by a template must satisfy the
+artifact grammar.
 
 Artifacts
 ---------
@@ -142,12 +209,13 @@ Example
 .. code-block:: json
 
    {
-     "schema_version": "0.4.0",
+     "schema_version": "0.5.0",
      "producer": {
        "name": "seq-pipeline",
        "version": "1.4.0",
        "run_id": "run-42"
      },
+     "dimensions": {},
      "artifacts": [
        {
          "id": "sample_metrics",

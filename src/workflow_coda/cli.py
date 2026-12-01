@@ -126,6 +126,7 @@ def _verify_report(args: argparse.Namespace) -> int:
             criteria_pairs=args.criteria or (),
             on_failure=args.on_failure,
             module_id=args.module_id,
+            on_retained=args.on_retained,
         )
     except OSError as error:
         return _destination_refused(args.manifest, error, kind="manifest")
@@ -278,6 +279,18 @@ def _build_parser() -> CliParser:
             "the run with the teaching and writes nothing (the "
             "default); 'write' records the failed artifact on the "
             "manifest and exits 0."
+        ),
+    )
+    verify.add_argument(
+        "--on-retained",
+        choices=("keep", "notice", "fail"),
+        default=None,
+        help=(
+            "Spec mode only: what to do with resident artifact declarations "
+            "and dimension bindings not covered by this spec. "
+            "'keep' preserves them silently (effective default); "
+            "'notice' preserves them with a warning; 'fail' aborts "
+            "before verification. Omission is not deletion."
         ),
     )
     verify.set_defaults(func=_verify_report)

@@ -74,6 +74,11 @@ Artifact blocks
    * - ``schema_version``
      - yes
      - Non-empty string identifying the artifact's content schema.
+   * - ``module_id``
+     - no
+     - Non-empty string identifying the workflow module that produced
+       this artifact. Family templates substitute the raw source value,
+       even when ``sanitize: true``.
    * - ``criteria``
      - no
      - Mapping of verifier-owned criteria to JSON-compatible values.
@@ -104,10 +109,19 @@ A ``for_each`` mapping accepts only ``dimension`` and one of
 ``values``, ``samplesheet``, or ``glob``. Exactly one source is
 required; an empty source is an error.
 
-``dimension`` is a non-empty string. Placeholders use the form
-``{dimension}``, where the name matches ``[a-z][a-z0-9_-]*``.
-To use a dimension in placeholders, its declared spelling must fit
-that grammar.
+``dimension`` must match ``[a-z][a-z0-9_-]*``. The same dimension-name
+grammar is used by manifest catalogs and report states. Uppercase
+names, surrounding whitespace, and dotted selector names are invalid.
+
+Verification placeholders use only the bare form ``{dimension}``.
+Report-only selectors such as ``{sample.value}`` and
+``{sample.token}`` are rejected.
+
+Verification accepts only bare placeholders such as ``{sample}``.
+The report-only selectors ``{sample.token}`` and ``{sample.value}``
+are not accepted in verification templates. Verification's
+``sanitize`` setting determines whether ids and types receive the
+raw value or its slug; file paths and criteria retain raw values.
 
 The block expands once per discovered value, in source order. A
 ``{dimension}`` placeholder substitutes:
@@ -117,6 +131,70 @@ The block expands once per discovered value, in source order. A
   keys and string values.
 * The raw value in ``id`` and ``type``, or its slug when
   ``sanitize: true``.
+
+Report states does not repeat verification sanitization. It uses the
+value/token bindings recorded in the manifest: ``{sample}`` and
+``{sample.token}`` select the recorded token, while
+``{sample.value}`` selects the original value. See
+:doc:`layout` for the separate report expansion language and
+:doc:`manifest` for the dimension catalog's shape.
+
+Generated dimension bindings
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Every family contributes its discovered values to the loaded spec's
+dimension catalog, regardless of whether the family uses an explicit
+list, samplesheet, or glob.
+
+Each binding records:
+
+* ``value``: the original source string, including its case and
+  surrounding whitespace.
+* ``token``: that same string when ``sanitize: false``, or its
+  sanitized slug when ``sanitize: true``.
+
+The token records the family's substitution choice even when its
+``id`` or ``type`` template does not contain the placeholder.
+File paths, criteria, and module attribution continue to use raw
+values.
+
+Families sharing a dimension contribute an ordered union of bindings.
+Dimensions appear in first-seen order; bindings within each dimension
+appear in first-seen order across families and their sources.
+Repeating an identical value/token pair in another family does not
+create another catalog entry.
+
+For example, two sanitized families with source values
+``[S2, S1]`` and ``[S1, S3]`` contribute:
+
+.. code-block:: json
+
+   {
+     "sample": [
+       {"value": "S2", "token": "s2"},
+       {"value": "S1", "token": "s1"},
+       {"value": "S3", "token": "s3"}
+     ]
+   }
+
+The families still expand independently into their concrete artifacts.
+Catalog union does not remove artifact declarations or relax their
+identity-uniqueness rules.
+
+Within one dimension, a value cannot acquire different tokens, and
+different values cannot share a token. Either conflict is a spec-load
+error, even when the concrete artifact ids and types remain unique.
+Conflict messages identify the original one-based artifact blocks,
+not expanded artifact positions.
+
+Plain artifact blocks contribute no dimension bindings. The catalog
+is generated metadata: a top-level ``dimensions`` key is not accepted
+in author-written verification YAML.
+
+Report states consumes these recorded bindings with its separate
+selector language. Bare ``{sample}`` and ``{sample.token}`` select the
+token; ``{sample.value}`` selects the original value. See
+:doc:`manifest` and :doc:`layout`.
 
 Within each criteria mapping, distinct keys must remain distinct after
 substitution. If two source keys expand to the same key, expansion is
@@ -268,3 +346,8 @@ verification, independently of ``--on-failure``. YAML values must have
 the expected types: for example, quote ``"1.0"`` to keep a version as a
 string. Discovery errors occur during spec loading, before artifact
 verification.
+
+Dimension-binding conflicts are also rejected during spec loading,
+before artifact verification and independently of ``--on-failure``.
+Their original artifact-block positions differ from the expanded
+positions used in whole-spec artifact identity collision messages.

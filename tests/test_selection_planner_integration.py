@@ -156,10 +156,18 @@ window.history = {
   }
 };
 
-function controlsArea() {
-  return main.children.filter(function (child) {
+function controlsArea(recordIndex) {
+  return wrappers[recordIndex].children.filter(function (child) {
     return child.className === "coda-selection-controls";
   })[0];
+}
+
+function controlsAreasVisible() {
+  return wrappers.map(function (wrapper, index) {
+    return controlsArea(index).classList.contains(
+      "coda-selection-controls--visible"
+    );
+  });
 }
 
 function descendants(root) {
@@ -171,14 +179,24 @@ function descendants(root) {
   return result;
 }
 
-function inputFor(dimension) {
-  return descendants(controlsArea()).filter(function (child) {
-    return child.getAttribute("data-selection-dimension") === dimension;
-  })[0] || null;
+function inputFor(dimension, recordIndex) {
+  var indices = recordIndex === undefined
+    ? wrappers.map(function (wrapper, index) { return index; })
+    : [recordIndex];
+  var found = null;
+
+  indices.some(function (index) {
+    found = descendants(controlsArea(index)).filter(function (child) {
+      return child.getAttribute("data-selection-dimension") === dimension;
+    })[0] || null;
+    return found !== null;
+  });
+
+  return found;
 }
 
-function widgetSnapshot() {
-  return controlsArea().children.map(function (container) {
+function widgetSnapshot(recordIndex) {
+  return controlsArea(recordIndex).children.map(function (container) {
     var nodes = descendants(container);
     var input = nodes.filter(function (node) {
       return node.getAttribute("data-selection-dimension") !== null;
@@ -258,10 +276,13 @@ console.log(JSON.stringify({
   writes: writes,
   hash: window.location.hash,
   created: created,
-  widgets: widgetSnapshot(),
-  controlsVisible: controlsArea().classList.contains(
-    "coda-selection-controls--visible"
-  ),
+  widgets: wrappers.reduce(function (all, wrapper, index) {
+    return all.concat(widgetSnapshot(index));
+  }, []),
+  localWidgets: wrappers.map(function (wrapper, index) {
+    return widgetSnapshot(index);
+  }),
+  controlsVisible: controlsAreasVisible(),
   focused: document.activeElement
     ? document.activeElement.id ||
       document.activeElement.getAttribute("data-target")
@@ -311,7 +332,8 @@ def test_controller_plans_initial_context_and_creates_labeled_dropdowns() -> Non
         "batch",
         "sample",
     ]
-    assert output["controlsVisible"] is True
+    assert output["controlsVisible"] == [True, True, False]
+    assert [len(widgets) for widgets in output["localWidgets"]] == [1, 1, 0]
     for widget in output["widgets"]:
         assert widget["tag"] == "button"
         assert widget["role"] == "combobox"
@@ -332,13 +354,16 @@ def test_hashchange_replans_nested_context_and_preserves_explicit_url() -> None:
     assert len(output["calls"]) == 2
     assert output["calls"][-1]["controls"] == [
         {
+            "recordIndex": 0,
             "dimension": "batch",
+            "title": "batch",
             "kind": "categorical",
             "values": ["A", "B"],
             "selected": "B",
         }
     ]
     assert [widget["dimension"] for widget in output["widgets"]] == ["batch"]
+    assert output["controlsVisible"] == [True, False, False]
     assert output["writes"] == []
     assert output["hash"] == fragment
 
@@ -354,7 +379,9 @@ def test_tab_activation_replans_and_keeps_shared_selection_for_singleton_node() 
     assert call["tab"] == "2-results"
     assert call["controls"] == [
         {
+            "recordIndex": 2,
             "dimension": "batch",
+            "title": "batch",
             "kind": "categorical",
             "values": ["A", "B"],
             "selected": "B",
@@ -362,6 +389,7 @@ def test_tab_activation_replans_and_keeps_shared_selection_for_singleton_node() 
     ]
     assert output["hidden"][-1] == [True]
     assert output["widgets"][0]["value"] == "B"
+    assert output["controlsVisible"] == [False, False, True]
 
 
 def test_tab_without_states_hides_controls() -> None:
@@ -369,7 +397,7 @@ def test_tab_without_states_hides_controls() -> None:
     assert output["calls"][-1]["tab"] == "3-methods"
     assert output["calls"][-1]["controls"] == []
     assert output["widgets"] == []
-    assert output["controlsVisible"] is False
+    assert output["controlsVisible"] == [False, False, False]
 
 
 def test_invalid_tab_plans_for_all_stacked_tabs_without_rewriting_url() -> None:
@@ -378,7 +406,14 @@ def test_invalid_tab_plans_for_all_stacked_tabs_without_rewriting_url() -> None:
     assert [control["dimension"] for control in output["calls"][0]["controls"]] == [
         "batch",
         "sample",
+        "batch",
     ]
+    assert [control["recordIndex"] for control in output["calls"][0]["controls"]] == [
+        0,
+        1,
+        2,
+    ]
+    assert output["controlsVisible"] == [True, True, True]
     assert output["writes"] == []
     assert output["hash"] == "#tab=missing"
 
@@ -387,7 +422,7 @@ def test_dropdown_change_preserves_other_directives_and_focus() -> None:
     output = _execute(
         "#tab=2-results&state.batch=B&state.sample=s2",
         """
-var input = inputFor("batch");
+var input = inputFor("batch", 2);
 input.focus();
 input.listeners.click(); // Open the list.
 var list = input.parentElement.children[1];
@@ -397,7 +432,7 @@ list.children[0].listeners.click(); // Select A.
     assert output["writes"] == ["#tab=2-results&state.batch=A&state.sample=s2"]
     assert output["widgets"][0]["value"] == "A"
     assert output["hidden"][-1] == [False]
-    assert output["focused"] == "coda-selection-batch"
+    assert output["focused"] == "coda-selection-2-batch"
 
 
 def test_unavailable_categorical_selection_is_not_displayed_as_first_value() -> None:
@@ -412,7 +447,7 @@ def test_ordered_slider_exposes_raw_value_and_commits_index_as_raw_selection() -
     output = _execute(
         "#state.sample=s1",
         """
-var input = inputFor("sample");
+var input = inputFor("sample", 1);
 input.focus();
 input.value = "1";
 input.listeners.input();
@@ -430,7 +465,7 @@ input.listeners.change();
     assert widget["output"] == "s2"
     assert widget["describedBy"] == widget["outputId"]
     assert widget["labelFor"] == widget["id"]
-    assert output["focused"] == "coda-selection-sample"
+    assert output["focused"] == "coda-selection-1-sample"
 
 
 def test_unselected_ordered_slider_has_an_explicit_non_axis_position() -> None:
@@ -451,7 +486,7 @@ def test_disappearing_focused_control_moves_focus_to_active_tab() -> None:
     output = _execute(
         "",
         """
-inputFor("sample").focus();
+inputFor("sample", 1).focus();
 window.location.hash = "#state.batch=B";
 windowListeners.hashchange();
 """,
@@ -558,3 +593,45 @@ def test_renderer_inlines_planner_once_before_controller(has_states: bool) -> No
         )
         for block in print_blocks
     )
+
+
+def test_local_dropdowns_sync_and_preserve_originating_group_focus() -> None:
+    output = _execute(
+        "",
+        """
+var input = inputFor("batch", 2);
+input.focus();
+input.listeners.click();
+var list = input.parentElement.children[1];
+list.children[1].listeners.click();
+""",
+        setup="""
+panels[1].children.splice(
+  panels[1].children.indexOf(wrappers[2]), 1
+);
+panels[0].appendChild(wrappers[2]);
+wrappers[0].setAttribute("data-states-title", "Summary batch");
+wrappers[2].setAttribute("data-states-title", "Details batch");
+""",
+    )
+
+    assert output["writes"] == ["#tab=1-results&state.batch=B"]
+    assert output["localWidgets"][0][0]["value"] == "B"
+    assert output["localWidgets"][2][0]["value"] == "B"
+    assert output["localWidgets"][0][0]["label"] == "Summary batch"
+    assert output["localWidgets"][2][0]["label"] == "Details batch"
+    assert output["focused"] == "coda-selection-2-batch"
+    assert output["hidden"][2] == [True]
+
+
+def test_local_controls_have_unique_ids_and_matching_labels() -> None:
+    output = _execute("#tab=missing")
+
+    widgets = output["widgets"]
+    assert [widget["id"] for widget in widgets] == [
+        "coda-selection-0-batch",
+        "coda-selection-1-sample",
+        "coda-selection-2-batch",
+    ]
+    assert len({widget["id"] for widget in widgets}) == len(widgets)
+    assert all(widget["labelFor"] == widget["id"] for widget in widgets)

@@ -89,7 +89,12 @@ def test_valid_manifest_parses() -> None:
 def test_manifest_requires_all_fields() -> None:
     with pytest.raises(ValidationError) as exc_info:
         ReportManifest.model_validate({})
-    assert invalid_fields(exc_info.value) == {"schema_version", "producer", "artifacts"}
+    assert invalid_fields(exc_info.value) == {
+        "schema_version",
+        "producer",
+        "artifacts",
+        "dimensions",
+    }
 
 
 def test_manifest_forbids_extra_fields() -> None:
@@ -131,6 +136,7 @@ def test_artifacts_must_be_a_list(value: object) -> None:
         "v0.2.0",
         "",
         " 0.2.0",
+        "0.4.0",
     ],
 )
 def test_version_gate_is_exact(version: str) -> None:

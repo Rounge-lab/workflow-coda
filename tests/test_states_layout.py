@@ -24,6 +24,7 @@ from workflow_coda.layout import (
     StatesNode,
 )
 from workflow_coda.layout_loader import load_layout
+from workflow_coda.manifest import DimensionValue
 
 _COMPOSITION_FIX = (
     "placeholders substitute only inside a 'type: states' node; add "
@@ -35,6 +36,11 @@ _UNBINDABLE_FIX = (
 )
 
 
+def _axis(*values: str) -> list[JsonValue]:
+    """Literal test bindings whose labels and tokens are identical."""
+    return [{"value": value, "token": value} for value in values]
+
+
 def _placement(**overrides: JsonValue) -> dict[str, JsonValue]:
     """One valid placement, with injectable title and parameters."""
     node: dict[str, JsonValue] = {"id": "example.quality"}
@@ -43,7 +49,7 @@ def _placement(**overrides: JsonValue) -> dict[str, JsonValue]:
 
 
 def _states(**overrides: JsonValue) -> dict[str, JsonValue]:
-    """A derived-axis states node with one template placement."""
+    """A catalog-backed states node with one template placement."""
     node: dict[str, JsonValue] = {
         "type": "states",
         "dimension": "batch",
@@ -79,11 +85,11 @@ def _load(tmp_path: Path, node: dict[str, JsonValue]) -> ReportLayout:
 # ---------------------------------------------------------------------------
 
 
-def test_states_defaults_to_a_derived_categorical_axis() -> None:
+def test_states_defaults_to_a_catalog_backed_categorical_axis() -> None:
     states = _model(_states())
     assert states.dimension == "batch"
     assert states.kind == "categorical"
-    assert states.values is None
+    assert states.axis is None
     assert len(states.children) == 1
     assert isinstance(states.children[0], ComponentPlacement)
 
@@ -110,13 +116,17 @@ def test_bad_dimension_teaches_its_value_and_fix(dimension: str) -> None:
 
 @pytest.mark.parametrize("kind", ["categorical", "ordered"])
 def test_kind_is_declared_and_preserved(kind: str) -> None:
-    states = _model(_states(kind=kind, values=["3", "1", "2"]))
+    states = _model(_states(kind=kind, axis=_axis("3", "1", "2")))
     assert states.kind == kind
-    assert states.values == ("3", "1", "2")
+    assert states.axis == (
+        DimensionValue(value="3", token="3"),
+        DimensionValue(value="1", token="1"),
+        DimensionValue(value="2", token="2"),
+    )
 
 
 def test_numeric_looking_labels_do_not_infer_ordered_kind() -> None:
-    states = _model(_states(values=["1", "2", "3"]))
+    states = _model(_states(axis=_axis("1", "2", "3")))
     assert states.kind == "categorical"
 
 
@@ -131,39 +141,72 @@ def test_unknown_kind_is_rejected(kind: str) -> None:
 
 
 def test_axis_preserves_order_case_whitespace_and_distinct_spellings() -> None:
-    states = _model(_states(values=[" Run A ", "run-a", "Run A", "B"]))
-    assert states.values == (" Run A ", "run-a", "Run A", "B")
+    entries: list[JsonValue] = [
+        {"value": " Run A ", "token": "Run-A"},
+        {"value": "run-a", "token": "run-a"},
+        {"value": "Run A", "token": " run-a "},
+        {"value": "B", "token": "b"},
+    ]
+    states = _model(_states(axis=entries))
+    assert states.axis is not None
+    assert [entry.model_dump() for entry in states.axis] == entries
 
 
-def test_declared_empty_axis_teaches_the_derived_door() -> None:
-    teaching = (
-        "a states node's 'values' must name at least one "
-        "state — an empty axis renders nothing; omit "
-        "'values' to derive the axis from the manifest"
-    )
-    with pytest.raises(ValidationError, match=re.escape(teaching)):
-        _model(_states(values=[]))
+def test_declared_empty_axis_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="at least 1 item"):
+        _model(_states(axis=[]))
 
 
-def test_duplicate_axis_value_teaches_the_offender_and_removal() -> None:
-    teaching = (
-        "a states node's 'values' names 'B' twice "
-        "— states are unique; remove the duplicate"
-    )
-    with pytest.raises(ValidationError, match=re.escape(teaching)):
-        _model(_states(values=["A", "B", "B"]))
+def test_duplicate_axis_value_names_the_offender() -> None:
+    with pytest.raises(
+        ValidationError, match=re.escape("duplicate dimension values: 'B' x2")
+    ):
+        _model(
+            _states(
+                axis=[
+                    {"value": "A", "token": "a"},
+                    {"value": "B", "token": "b"},
+                    {"value": "B", "token": "other-b"},
+                ]
+            )
+        )
 
 
-@pytest.mark.parametrize("value", ["", "   ", "\t\n"])
-def test_axis_values_require_visible_text(value: str) -> None:
+def test_duplicate_axis_token_names_the_offender() -> None:
+    with pytest.raises(
+        ValidationError, match=re.escape("duplicate dimension tokens: 'b' x2")
+    ):
+        _model(
+            _states(
+                axis=[
+                    {"value": "A", "token": "b"},
+                    {"value": "B", "token": "b"},
+                ]
+            )
+        )
+
+
+@pytest.mark.parametrize("field", ["value", "token"])
+@pytest.mark.parametrize("text", ["", "   ", "\t\n"])
+def test_axis_fields_require_visible_text(field: str, text: str) -> None:
+    entry: dict[str, JsonValue] = {"value": "A", "token": "a"}
+    entry[field] = text
     with pytest.raises(ValidationError, match="must contain visible text"):
-        _model(_states(values=[value]))
+        _model(_states(axis=[entry]))
 
 
-@pytest.mark.parametrize("value", [1, True])
-def test_axis_values_refuse_non_string_labels(value: JsonValue) -> None:
+@pytest.mark.parametrize("field", ["value", "token"])
+@pytest.mark.parametrize("text", [1, True])
+def test_axis_fields_refuse_non_strings(field: str, text: JsonValue) -> None:
+    entry: dict[str, JsonValue] = {"value": "A", "token": "a"}
+    entry[field] = text
     with pytest.raises(ValidationError):
-        _model(_states(values=[value]))
+        _model(_states(axis=[entry]))
+
+
+def test_old_values_field_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        _model(_states(values=["A"]))
 
 
 def test_states_requires_at_least_one_template_child() -> None:
@@ -171,9 +214,32 @@ def test_states_requires_at_least_one_template_child() -> None:
         _model(_states(children=[]))
 
 
+@pytest.mark.parametrize("title", [None, "Selector", " Select a batch "])
+def test_states_accepts_optional_title_without_normalization(
+    title: str | None,
+) -> None:
+    assert _model(_states(title=title)).title == title
+
+
+def test_states_title_defaults_to_none() -> None:
+    assert _model(_states()).title is None
+
+
+@pytest.mark.parametrize("title", ["", "   ", "\t\n"])
+def test_states_title_requires_visible_text(title: str) -> None:
+    with pytest.raises(ValidationError, match="must contain visible text"):
+        _model(_states(title=title))
+
+
+@pytest.mark.parametrize("title", [1, True, [], {}])
+def test_states_title_refuses_non_strings(title: JsonValue) -> None:
+    with pytest.raises(ValidationError):
+        _model(_states(title=title))
+
+
 @pytest.mark.parametrize(
     ("key", "value"),
-    [("title", "Selector"), ("split", [1, 1]), ("sanitize", True)],
+    [("selector_title", "Selector"), ("split", [1, 1]), ("sanitize", True)],
 )
 def test_states_rejects_undeclared_keys(key: str, value: JsonValue) -> None:
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
@@ -181,7 +247,7 @@ def test_states_rejects_undeclared_keys(key: str, value: JsonValue) -> None:
 
 
 def test_states_model_is_frozen() -> None:
-    states = _model(_states(values=["A"]))
+    states = _model(_states(axis=_axis("A")))
     with pytest.raises(ValidationError, match="frozen"):
         states.dimension = "sample"  # type: ignore[misc]
 
@@ -194,7 +260,7 @@ def test_states_model_is_frozen() -> None:
 def test_states_nests_through_existing_compositions_and_loads(tmp_path: Path) -> None:
     inner = _states(
         dimension="sample_id",
-        values=["{batch}-s1", "{batch}-s2"],
+        axis=_axis("{batch}-s1", "{batch}-s2"),
         children=[
             _placement(
                 title="QC {batch} {sample_id}",
@@ -204,7 +270,7 @@ def test_states_nests_through_existing_compositions_and_loads(tmp_path: Path) ->
         ],
     )
     outer = _states(
-        values=["A", "B"],
+        axis=_axis("A", "B"),
         children=[
             {
                 "type": "card",
@@ -227,7 +293,10 @@ def test_states_nests_through_existing_compositions_and_loads(tmp_path: Path) ->
     assert isinstance(row, RowNode)
     (states,) = row.children
     assert isinstance(states, StatesNode)
-    assert states.values == ("A", "B")
+    assert states.axis == (
+        DimensionValue(value="A", token="A"),
+        DimensionValue(value="B", token="B"),
+    )
     (card,) = states.children
     assert isinstance(card, CardNode)
     assert card.title == "Batch {batch}"
@@ -237,7 +306,10 @@ def test_states_nests_through_existing_compositions_and_loads(tmp_path: Path) ->
     assert isinstance(nested_row, RowNode)
     (nested_states,) = nested_row.children
     assert isinstance(nested_states, StatesNode)
-    assert nested_states.values == ("{batch}-s1", "{batch}-s2")
+    assert nested_states.axis == (
+        DimensionValue(value="{batch}-s1", token="{batch}-s1"),
+        DimensionValue(value="{batch}-s2", token="{batch}-s2"),
+    )
     placement, marker = nested_states.children
     assert isinstance(placement, ComponentPlacement)
     assert placement.title == "QC {batch} {sample_id}"
@@ -270,7 +342,7 @@ def test_orphan_composition_strings_teach_wrapping(
 def test_report_identity_teaches_literal_text_not_wrapping(
     tmp_path: Path, field: str
 ) -> None:
-    payload = _payload(_states(values=["A"]))
+    payload = _payload(_states(axis=_axis("A")))
     payload[field] = "Report {batch}"
     path = _write(tmp_path, payload)
     with pytest.raises(LayoutError, match=re.escape(_UNBINDABLE_FIX)) as excinfo:
@@ -283,7 +355,12 @@ def test_report_identity_teaches_literal_text_not_wrapping(
 
 def test_tab_title_cannot_be_bound_by_its_states_child(tmp_path: Path) -> None:
     payload = make_layout_payload(
-        tabs=[{"title": "Batch {batch}", "components": [_states(values=["A"])]}]
+        tabs=[
+            {
+                "title": "Batch {batch}",
+                "components": [_states(axis=_axis("A"))],
+            }
+        ]
     )
     path = _write(tmp_path, payload)
     with pytest.raises(LayoutError, match=re.escape(_UNBINDABLE_FIX)) as excinfo:
@@ -299,7 +376,9 @@ def test_placement_id_refuses_placeholders_at_load(
     # The supplied model rejects this id before the loader's orphan
     # walk runs. Pin that actual boundary, not the unreachable helper.
     placement = _placement(id="example.{batch}")
-    node = _states(values=["A"], children=[placement]) if inside_states else placement
+    node = (
+        _states(axis=_axis("A"), children=[placement]) if inside_states else placement
+    )
     path = _write(tmp_path, _payload(node))
     with pytest.raises(LayoutError, match="not a component id") as excinfo:
         load_layout(path)
@@ -322,7 +401,10 @@ def test_lone_closing_brace_is_literal_outside_states(tmp_path: Path) -> None:
 def test_scoped_malformed_placeholder_is_left_for_build_time(tmp_path: Path) -> None:
     layout = _load(
         tmp_path,
-        _states(values=["A"], children=[_placement(title="Malformed {")]),
+        _states(
+            axis=_axis("A"),
+            children=[_placement(title="Malformed {")],
+        ),
     )
     (states,) = layout.tabs[0].components
     assert isinstance(states, StatesNode)
@@ -332,7 +414,93 @@ def test_scoped_malformed_placeholder_is_left_for_build_time(tmp_path: Path) -> 
 
 
 def test_declared_empty_axis_fails_through_the_real_loader(tmp_path: Path) -> None:
-    path = _write(tmp_path, _payload(_states(values=[])))
-    with pytest.raises(LayoutError, match="omit 'values' to derive") as excinfo:
+    path = _write(tmp_path, _payload(_states(axis=[])))
+    with pytest.raises(LayoutError, match="at least 1 item") as excinfo:
         load_layout(path)
     assert str(path) in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "{batch}",
+        "{batch.token}",
+        "{batch.value}",
+        "{other.value}",
+        "Malformed {",
+        "{batch.slug}",
+    ],
+)
+def test_root_states_title_rejects_placeholders_at_load(
+    tmp_path: Path, title: str
+) -> None:
+    path = _write(tmp_path, _payload(_states(title=title, axis=_axis("A"))))
+
+    with pytest.raises(LayoutError) as excinfo:
+        load_layout(path)
+
+    message = str(excinfo.value)
+    assert message.count(str(path)) == 1
+    assert "tabs[0].components[0]'s states title" in message
+    assert repr(title) in message
+    assert "only enclosing states dimensions" in message
+
+
+def test_nested_states_title_accepts_enclosing_selectors(tmp_path: Path) -> None:
+    title = "Samples for {batch}|{batch.token}|{batch.value}"
+    layout = _load(
+        tmp_path,
+        _states(
+            axis=_axis("A"),
+            children=[
+                _states(
+                    dimension="sample",
+                    title=title,
+                    axis=_axis("s1"),
+                )
+            ],
+        ),
+    )
+
+    (outer,) = layout.tabs[0].components
+    assert isinstance(outer, StatesNode)
+    (inner,) = outer.children
+    assert isinstance(inner, StatesNode)
+    assert inner.title == title
+
+
+@pytest.mark.parametrize("placeholder", ["{sample.value}", "{other.value}"])
+def test_nested_states_title_rejects_non_enclosing_dimensions(
+    tmp_path: Path, placeholder: str
+) -> None:
+    with pytest.raises(LayoutError, match="only enclosing states dimensions"):
+        _load(
+            tmp_path,
+            _states(
+                axis=_axis("A"),
+                children=[
+                    _states(
+                        dimension="sample",
+                        title=f"Samples {placeholder}",
+                        axis=_axis("s1"),
+                    )
+                ],
+            ),
+        )
+
+
+def test_shadowed_states_title_can_use_existing_outer_binding(
+    tmp_path: Path,
+) -> None:
+    _load(
+        tmp_path,
+        _states(
+            axis=_axis("outer"),
+            children=[
+                _states(
+                    title="Outer batch {batch.value}",
+                    axis=_axis("inner"),
+                )
+            ],
+        ),
+    )

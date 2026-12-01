@@ -23,10 +23,15 @@ script's registration census pinned here, because the page merges
 every script and the seam cannot count this one's health alone.
 """
 
-import json
 from pathlib import Path
 
 import pytest
+from factories import (
+    make_artifact_payload,
+    make_manifest_payload,
+    make_producer_payload,
+    write_manifest_file,
+)
 
 from workflow_coda.artifact_store import ArtifactStore, JsonValue
 from workflow_coda.components import (
@@ -40,7 +45,6 @@ from workflow_coda.core.assets import read_core_asset
 from workflow_coda.core.table import render_table
 from workflow_coda.errors import ArtifactReadError
 from workflow_coda.icons import IconLibrary, IconSource
-from workflow_coda.manifest import MANIFEST_SCHEMA_VERSION
 from workflow_coda.theme import DEFAULT_THEME_PAIR
 
 _TABLE_TYPE = "org.example.metrics"
@@ -78,29 +82,24 @@ def _write_bundle(
     content: str = _DEFAULT_TABLE,
     newline: str = "\n",
 ) -> ArtifactStore:
-    """A one-artifact manifest bundle rooted at *tmp_path*.
-
-    The manifest and its artifact are written as real files and loaded
-    through the real loader, so every fixture is a valid bundle by
-    construction — the serialized factory, not a hand-built model."""
+    """Write and load a one-artifact bundle using shared contracts."""
     artifact_path = tmp_path / "metrics.tsv"
     artifact_path.write_text(content, encoding="utf-8", newline=newline)
-    manifest = {
-        "schema_version": MANIFEST_SCHEMA_VERSION,
-        "producer": {"name": "table-fixture", "version": "1.0"},
-        "artifacts": [
-            {
-                "id": "metrics",
-                "type": _TABLE_TYPE,
-                "schema_version": "0.1.0",
-                "path": "metrics.tsv",
-                "format": fmt,
-                "status": status,
-            }
+
+    manifest = make_manifest_payload(
+        producer=make_producer_payload(name="table-fixture", version="1.0"),
+        artifacts=[
+            make_artifact_payload(
+                id="metrics",
+                type=_TABLE_TYPE,
+                schema_version="0.1.0",
+                path="metrics.tsv",
+                format=fmt,
+                status=status,
+            )
         ],
-    }
-    manifest_path = tmp_path / "manifest.json"
-    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    )
+    manifest_path = write_manifest_file(tmp_path, manifest, name="manifest.json")
     return ArtifactStore.from_manifest_file(manifest_path)
 
 
