@@ -253,7 +253,7 @@ def test_states_empty_wire_value_is_informational() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_declared_axis_order_and_kind_override_manifest_derivation(
+def test_declared_axis_order_and_kind_are_preserved(
     tmp_path: Path,
 ) -> None:
     document = _build(
@@ -329,7 +329,7 @@ def test_missing_catalog_dimension_fails_even_when_artifacts_are_declared(
         )
 
 
-def test_expansion_preserves_raws_and_substitutes_every_parameter_string_leaf(
+def test_expansion_uses_bindings_in_every_parameter_string_leaf(
     tmp_path: Path,
 ) -> None:
     seen: list[tuple[str, dict[str, JsonValue]]] = []
@@ -349,15 +349,15 @@ def test_expansion_preserves_raws_and_substitutes_every_parameter_string_leaf(
             children=[
                 {
                     "type": "card",
-                    "title": "Group {batch}",
+                    "title": "Group {batch.value}",
                     "children": [
                         _placement(
-                            title="QC {batch}",
+                            title="QC {batch.token}",
                             parameters={
                                 "{batch}": {
-                                    "nested-{batch}": [
+                                    "nested-{batch.token}": [
                                         "{batch}",
-                                        {"label": "Value {batch}"},
+                                        {"label": "Value {batch.value}"},
                                         12,
                                         1.5,
                                         True,
@@ -398,7 +398,7 @@ def test_expansion_preserves_raws_and_substitutes_every_parameter_string_leaf(
         assert component.component_id == "example.quality"
 
 
-def test_nested_values_take_outer_substitution_before_inner_expansion(
+def test_nested_axis_entries_take_outer_substitution_before_inner_expansion(
     tmp_path: Path,
 ) -> None:
     document = _build(
@@ -505,7 +505,7 @@ def test_unavailable_skip_drops_only_the_empty_panel(tmp_path: Path) -> None:
         if note.kind is DiagnosticKind.COMPONENT_UNAVAILABLE
     ]
     assert len(notes) == 1
-    assert notes[0].is_problem if False else not notes[0].kind.is_problem
+    assert not notes[0].kind.is_problem
     assert "data absent for drop" in notes[0].message
     assert not any(
         note.kind is DiagnosticKind.STATES_EMPTY for note in document.diagnostics
@@ -694,3 +694,253 @@ def test_builder_uses_selectors_and_preserves_original_panel_label(
     (panel,) = _only_states(document).panels
     assert panel.value == "Batch A"
     assert _only_component(panel).title == "batch-a|batch-a|Batch A"
+
+
+def test_later_expansion_error_prevents_earlier_component_render(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_render(*args: object, **kwargs: object) -> None:
+        pytest.fail("a component rendered before expansion preflight completed")
+
+    monkeypatch.setattr("workflow_coda.builder._render", unexpected_render)
+
+    with pytest.raises(LayoutError) as excinfo:
+        _build(
+            tmp_path,
+            {
+                "type": "row",
+                "children": [
+                    _placement(),
+                    _states(
+                        axis=_axis("A"),
+                        children=[_placement(title="{other.value}")],
+                    ),
+                ],
+            },
+        )
+
+    assert isinstance(excinfo.value.__cause__, SpecError)
+
+
+def test_later_panel_collision_prevents_all_component_rendering(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_render(*args: object, **kwargs: object) -> None:
+        pytest.fail("an earlier panel rendered before preflight completed")
+
+    monkeypatch.setattr("workflow_coda.builder._render", unexpected_render)
+
+    with pytest.raises(LayoutError, match="both expand to 'B'") as excinfo:
+        _build(
+            tmp_path,
+            _states(
+                axis=_axis("A", "B"),
+                children=[_placement(parameters={"{batch.token}": 1, "B": 2})],
+            ),
+        )
+
+    assert isinstance(excinfo.value.__cause__, SpecError)
+
+
+def test_nested_axis_collision_prevents_earlier_render(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_render(*args: object, **kwargs: object) -> None:
+        pytest.fail("a component rendered before nested axis validation")
+
+    monkeypatch.setattr("workflow_coda.builder._render", unexpected_render)
+
+    with pytest.raises(LayoutError, match="invalid expanded axis"):
+        _build(
+            tmp_path,
+            _states(
+                axis=_axis("A", "B"),
+                children=[
+                    _placement(),
+                    _states(
+                        dimension="sample",
+                        axis=[
+                            {"value": "{batch.value}", "token": "first"},
+                            {"value": "B", "token": "second"},
+                        ],
+                    ),
+                ],
+            ),
+        )
+
+
+def test_render_phase_does_not_repeat_expansion(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def expansion_during_render(*args: object, **kwargs: object) -> None:
+        pytest.fail("expansion ran after component rendering began")
+
+    def render(
+        _context: RenderContext,
+        _info: PlacementInfo,
+        _parameters: ComponentParameters,
+    ) -> RenderedComponent:
+        monkeypatch.setattr(
+            "workflow_coda.builder._expand_node",
+            expansion_during_render,
+        )
+        return RenderedComponent.from_html("<p>ok</p>")
+
+    document = _build(
+        tmp_path,
+        _states(
+            axis=_axis("A", "B"),
+            children=[_placement(title="{batch.value}")],
+        ),
+        render=render,
+    )
+
+    assert [
+        _only_component(panel).title for panel in _only_states(document).panels
+    ] == ["A", "B"]
+
+
+def test_later_tab_error_prevents_first_tab_render(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manifest_path = write_manifest_file(tmp_path, make_manifest_payload())
+    store = ArtifactStore.from_manifest_file(manifest_path)
+
+    payload = make_layout_payload(
+        tabs=[
+            {"title": "First", "components": [_placement()]},
+            {
+                "title": "Later",
+                "components": [
+                    _states(
+                        axis=_axis("A"),
+                        children=[_placement(title="Malformed {")],
+                    )
+                ],
+            },
+        ]
+    )
+    path = tmp_path / "states.yaml"
+    path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    registry = PluginRegistry(
+        (make_plugin(components=(make_component(render=_ok_render),)),)
+    )
+
+    def unexpected_render(*args: object, **kwargs: object) -> None:
+        pytest.fail("the first tab rendered before the later tab was prepared")
+
+    monkeypatch.setattr("workflow_coda.builder._render", unexpected_render)
+
+    with pytest.raises(LayoutError) as excinfo:
+        build_report(path, store, registry)
+
+    assert isinstance(excinfo.value.__cause__, SpecError)
+
+
+def test_explicit_catalog_axis_selects_and_reorders_recorded_bindings(
+    tmp_path: Path,
+) -> None:
+    document = _build(
+        tmp_path,
+        _states(
+            axis=[
+                {"value": "Batch C", "token": "c"},
+                {"value": "Batch A", "token": "a"},
+            ],
+            children=[_placement(title="{batch.value}: {batch.token}")],
+        ),
+        dimensions={
+            "batch": [
+                {"value": "Batch A", "token": "a"},
+                {"value": "Batch B", "token": "b"},
+                {"value": "Batch C", "token": "c"},
+            ]
+        },
+    )
+    panels = _only_states(document).panels
+    assert [panel.value for panel in panels] == ["Batch C", "Batch A"]
+    assert [_only_component(panel).title for panel in panels] == [
+        "Batch C: c",
+        "Batch A: a",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        (
+            {"value": "Other batch", "token": "other"},
+            "is not declared in the catalog",
+        ),
+        (
+            {"value": "Batch A", "token": "wrong"},
+            "but the catalog records 'a'",
+        ),
+    ],
+)
+def test_catalog_binding_conflicts_prevent_earlier_render(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: dict[str, JsonValue],
+    message: str,
+) -> None:
+    def unexpected_render(*args: object, **kwargs: object) -> None:
+        pytest.fail("rendering began before catalog agreement was checked")
+
+    monkeypatch.setattr("workflow_coda.builder._render", unexpected_render)
+
+    with pytest.raises(LayoutError, match=re.escape(message)):
+        _build(
+            tmp_path,
+            {
+                "type": "row",
+                "children": [
+                    _placement(),
+                    _states(axis=[entry]),
+                ],
+            },
+            dimensions={
+                "batch": [{"value": "Batch A", "token": "a"}],
+            },
+        )
+
+
+def test_nested_axes_expand_original_values_and_recorded_tokens(
+    tmp_path: Path,
+) -> None:
+    document = _build(
+        tmp_path,
+        _states(
+            children=[
+                _states(
+                    dimension="sample",
+                    axis=[
+                        {
+                            "value": "{batch.value} / Sample One",
+                            "token": "{batch.token}-s1",
+                        }
+                    ],
+                    children=[
+                        _placement(title="{sample}|{sample.token}|{sample.value}")
+                    ],
+                )
+            ],
+        ),
+        dimensions={
+            "batch": [{"value": "Batch A", "token": "a"}],
+        },
+    )
+
+    (batch,) = _only_states(document).panels
+    assert batch.value == "Batch A"
+    (inner,) = batch.children
+    assert isinstance(inner, StatesEntry)
+    (sample,) = inner.panels
+    assert sample.value == "Batch A / Sample One"
+    assert _only_component(sample).title == ("a-s1|a-s1|Batch A / Sample One")

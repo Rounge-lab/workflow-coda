@@ -9,4 +9,13 @@ implementation detail.
 
 .. automodule:: workflow_coda.manifest
    :members:
-   :exclude-members: model_config
+   :exclude-members: model_config, DimensionName, DimensionAxis
+
+Dimension types
+---------------
+
+.. autodata:: workflow_coda.manifest.DimensionName
+   :no-value:
+
+.. autodata:: workflow_coda.manifest.DimensionAxis
+   :no-value:

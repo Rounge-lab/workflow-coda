@@ -68,7 +68,7 @@ identity and its content, tab by tab. Start with one component on one tab:
 .. code-block:: yaml
    :caption: layout.yaml - first version
 
-   schema_version: "0.4.0"
+   schema_version: "0.5.0"
    title: Run summary
    tabs:
      - title: Headlines
@@ -137,7 +137,7 @@ color in the layout:
 
 .. code-block:: yaml
 
-   schema_version: "0.4.0"
+   schema_version: "0.5.0"
    title: Run summary
    theme:
      light: default
@@ -234,9 +234,18 @@ Write this layout alongside them:
    :language: yaml
    :caption: layout.yaml — one template, two states
 
-``type: states`` builds the child placement once for each value in
-``[a, b]``. At build time, ``{batch}`` becomes ``a`` or ``b`` in the
-title and artifact type. The component id stays ``core.kpi``.
+``type: states`` selects the manifest's ``batch`` dimension and builds
+the child placement once per recorded binding. This example records
+values ``a`` and ``b`` with matching tokens.
+
+``{batch.value}`` supplies the panel's original value to the title.
+``{batch.token}`` supplies the recorded address token to the artifact
+type. Bare ``{batch}`` is shorthand for ``{batch.token}``.
+The component id stays ``core.kpi``.
+
+The values and tokens need not be identical: a producer can record
+``value: "Batch A"`` with ``token: a``. The report displays ``Batch A``
+while addressing an artifact type ending in ``-a``.
 
 .. code-block:: console
 

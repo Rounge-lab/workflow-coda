@@ -24,16 +24,18 @@ one report document.
    default theme pair or omits logo/favicon, recording informational
    diagnostics; declared selections and assets must load successfully.
    Omitted header_color is a styling default, not a diagnostic.
-5. Walk every tab's composition: resolve each placement against the
-   *gated* plugins and apply the ``on_missing`` policy (layout-level
-   default, per-placement override); render the resolved ones; and
-   compose row, grid, card, and states nodes around their walked
-   children.  A diagnostics node becomes its marker entry.
-   A states node expands its template once per binding from its named
-   manifest dimension or explicit structured axis. Address tokens
-   substitute into bare placeholders; original values label panels.
-   Expansion happens before the walk descends, so the document holds
-   every state's content and no states placeholder survives it.
+5. Prepare every tab's complete composition before any component
+   renders. Resolve states axes and expand each template once per
+   binding, including nested axes and mapping keys. Bare placeholders
+   and '.token' select recorded address tokens; '.value' selects
+   original source text. Valid markdown artifact variables remain
+   opaque in string-valued core.markdown.text. Every expansion and
+   axis-validation failure is therefore raised before plugin rendering.
+
+   Walk the prepared tree: resolve placements against gated plugins,
+   apply placement policies, render components, and compose their
+   document nodes. Panels, compositions, and tabs whose children all
+   resolve away collapse under the existing rules.
 6. Catch plugin bugs per component and collect them as ``failed``
    entries plus diagnostics; the build itself only fails on
    authoring and environment problems.
@@ -349,6 +351,29 @@ class _WalkState:
     wraps the expansion teachings in :class:`LayoutError`, and it
     rides down to them as their path, so the teaching names the
     author's own file."""
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedPanel:
+    """One expanded state's original label and render-free children."""
+
+    value: str
+    children: tuple[_PreparedNode, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedNode:
+    """A render-free composition plan.
+
+    Leaves retain their expanded placement or diagnostics marker.
+    Ordinary compositions use children; states compositions use panels.
+    The source retains structural metadata, never the rendering input
+    for children.
+    """
+
+    source: LayoutNode
+    children: tuple[_PreparedNode, ...] = ()
+    panels: tuple[_PreparedPanel, ...] = ()
 
 
 def _triage_unavailable(
@@ -810,25 +835,18 @@ def _expand_node(
     return node
 
 
-def _walk_states(
-    state: _WalkState, node: StatesNode, scope_prefix: tuple[str, ...]
-) -> StatesEntry | None:
-    """Expand one panel per resolved value/token binding.
-
-    Bare placeholders and '.token' substitute the recorded address
-    token; '.value' substitutes original source text.
-    Panel labels retain the original value. Missing catalog dimensions,
-    invalid expanded axes, and conflicting explicit bindings fail under
-    the layout-error family.
-
-    Panels whose children all collapse are omitted; a states node with
-    no surviving panels collapses too.
-    """
+def _prepare_states(
+    state: _WalkState,
+    node: StatesNode,
+    scope_prefix: tuple[str, ...],
+) -> _PreparedNode:
+    """Resolve an axis and prepare every panel without rendering."""
     axis = _states_axis(state, node)
     scope = scope_prefix + (node.dimension,)
-    panels: list[StatePanel] = []
+    panels: list[_PreparedPanel] = []
+
     for binding in axis:
-        children: list[DocumentNode] = []
+        children: list[_PreparedNode] = []
         for child in node.children:
             bound = scope + _pending_dimensions(child)
             try:
@@ -840,68 +858,112 @@ def _walk_states(
                     path=state.layout_path,
                 )
             except SpecError as e:
-                # The expansion teachings already open with the
-                # layout's path — it rides down as the expansion
-                # path — so the wrap adds the authoring family, not
-                # a second path prefix.
+                # Expansion messages already include the layout path.
                 raise LayoutError(str(e)) from e
-            walked = _walk(state, expanded, scope_prefix=scope)
-            if walked is not None:
-                children.append(walked)
+            except ValidationError as e:
+                # Nested explicit DimensionValue construction validates
+                # its expanded fields before axis-level validation.
+                raise LayoutError(
+                    f"{state.layout_path}: states dimension "
+                    f"{node.dimension!r} produced an invalid expanded "
+                    f"binding for value {binding.value!r}: {e}"
+                ) from e
+
+            children.append(_prepare(state, expanded, scope_prefix=scope))
+
+        panels.append(_PreparedPanel(value=binding.value, children=tuple(children)))
+
+    return _PreparedNode(source=node, panels=tuple(panels))
+
+
+def _prepare(
+    state: _WalkState,
+    node: LayoutNode,
+    scope_prefix: tuple[str, ...] = (),
+) -> _PreparedNode:
+    """Prepare a complete subtree without resolving or rendering plugins."""
+    if isinstance(node, (ComponentPlacement, DiagnosticsNode)):
+        return _PreparedNode(source=node)
+    if isinstance(node, StatesNode):
+        return _prepare_states(state, node, scope_prefix)
+
+    return _PreparedNode(
+        source=node,
+        children=_prepare_all(state, node.children, scope_prefix),
+    )
+
+
+def _prepare_all(
+    state: _WalkState,
+    nodes: tuple[LayoutNode, ...],
+    scope_prefix: tuple[str, ...] = (),
+) -> tuple[_PreparedNode, ...]:
+    """Eagerly prepare every child in declaration order."""
+    return tuple(_prepare(state, node, scope_prefix) for node in nodes)
+
+
+def _walk_states(
+    state: _WalkState,
+    prepared: _PreparedNode,
+) -> StatesEntry | None:
+    """Render prepared panels, dropping only those whose children collapse."""
+    node = prepared.source
+    assert isinstance(node, StatesNode)
+
+    panels: list[StatePanel] = []
+    for panel in prepared.panels:
+        children = _walk_all(state, panel.children)
         if children:
-            panels.append(StatePanel(value=binding.value, children=tuple(children)))
+            panels.append(StatePanel(value=panel.value, children=children))
+
     if not panels:
         return None
-    return StatesEntry(dimension=node.dimension, kind=node.kind, panels=tuple(panels))
+
+    return StatesEntry(
+        dimension=node.dimension,
+        kind=node.kind,
+        panels=tuple(panels),
+    )
 
 
 def _walk(
-    state: _WalkState, node: LayoutNode, scope_prefix: tuple[str, ...] = ()
+    state: _WalkState,
+    prepared: _PreparedNode,
 ) -> DocumentNode | None:
-    """Walk one layout node into its document node, or ``None`` when
-    the node collapses.
+    """Render one prepared node; expansion never runs in this phase."""
+    node = prepared.source
 
-    Placements resolve through the two policy gates; a diagnostics
-    node becomes its marker; compositions walk their children and
-    collapse when none survive.  *scope_prefix* carries the states
-    dimensions already bound by outer rounds — only a states node
-    consumes it, composing it into its own scope so nested
-    dimensions stack; every other node passes it through unchanged.
-    """
     if isinstance(node, ComponentPlacement):
         return _resolve_placement(state, node)
     if isinstance(node, DiagnosticsNode):
         return DiagnosticsEntry()
     if isinstance(node, StatesNode):
-        return _walk_states(state, node, scope_prefix)
-    if isinstance(node, RowNode):
-        children = _walk_all(state, node.children, scope_prefix)
-        if not children:
-            return None
-        return RowEntry(split=node.split, children=children)
-    if isinstance(node, GridLayout):
-        children = _walk_all(state, node.children, scope_prefix)
-        if not children:
-            return None
-        return GridEntry(split=node.split, children=children)
-    assert isinstance(node, CardNode)  # the node union is exhausted
-    children = _walk_all(state, node.children, scope_prefix)
+        return _walk_states(state, prepared)
+
+    children = _walk_all(state, prepared.children)
     if not children:
         return None
+
+    if isinstance(node, RowNode):
+        return RowEntry(split=node.split, children=children)
+    if isinstance(node, GridLayout):
+        return GridEntry(split=node.split, children=children)
+
+    assert isinstance(node, CardNode)
     return CardEntry(
-        title=node.title, layout=node.layout, split=node.split, children=children
+        title=node.title,
+        layout=node.layout,
+        split=node.split,
+        children=children,
     )
 
 
 def _walk_all(
     state: _WalkState,
-    nodes: tuple[LayoutNode, ...],
-    scope_prefix: tuple[str, ...] = (),
+    nodes: tuple[_PreparedNode, ...],
 ) -> tuple[DocumentNode, ...]:
-    """Walk a node list in order, dropping the nodes that collapse —
-    the composition law: a row whose every child resolved away
-    renders nothing, and the ledger already explains why."""
-    walked = (_walk(state, node, scope_prefix) for node in nodes)
+    """Render in declaration order, dropping nodes that collapse."""
+    walked = (_walk(state, node) for node in nodes)
     return tuple(entry for entry in walked if entry is not None)
 
 
@@ -988,11 +1050,19 @@ def build_report(
         schema_version=schema_version,
         layout_path=layout_path,
     )
+
+    # Materialize every tab before the first component render.
+    # A generator here would interleave preparation and rendering.
+    prepared_tabs = tuple(
+        (tab.title, _prepare_all(state, tab.components)) for tab in layout.tabs
+    )
+
     tabs: list[DocumentTab] = []
-    for tab in layout.tabs:
-        nodes = _walk_all(state, tab.components)
+    for title, prepared_nodes in prepared_tabs:
+        nodes = _walk_all(state, prepared_nodes)
         if nodes:
-            tabs.append(DocumentTab(title=tab.title, nodes=nodes))
+            tabs.append(DocumentTab(title=title, nodes=nodes))
+
     chrome: list[ChromeContribution] = []
     for component_id in state.ok_component_ids:
         _, component = gated[component_id]

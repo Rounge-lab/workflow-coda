@@ -184,8 +184,8 @@ composition grammar as a tab's ``components`` list.
      - none
      - Places the report's complete diagnostics ledger.
    * - ``states``
-     - ``dimension``, ``children``; optional ``kind``, ``values``
-     - Expands its children for each value of an axis.
+     - ``dimension``, ``children``; optional ``kind``, ``axis``
+     - Expands its children for each recorded value/token binding.
 
 ``split`` is a list of at least two positive numeric ratios. A row
 takes one ratio per child; without ``split``, its children have equal
@@ -212,33 +212,65 @@ States
      - no
      - ``categorical`` (default) or ``ordered``. Kind is declared,
        not inferred from labels.
-   * - ``values``
+   * - ``axis``
      - no
-     - Non-empty list of unique visible-text strings, in written
-       order. Omitted or ``null`` derives values from distinct full
-       manifest artifact types in declaration order.
+     - Non-empty list of mappings containing ``value`` and ``token``.
+       Both fields are visible-text strings. Values and tokens must
+       each be unique. Omitted or ``null`` selects the manifest
+       dimension named by ``dimension``.
    * - ``children``
      - yes
      - Non-empty list of nodes expanded for each value.
 
-Unknown states keys are rejected. Derivation uses declarations, not
-file discovery or availability, and includes non-``complete``
-artifacts. A declared empty list fails validation; an empty derived
-axis collapses at build time with an informational diagnostic.
+Unknown states keys are rejected.
+Axis order is preserved; values and tokens are not normalized.
+An omitted axis requires the named dimension in the manifest's dimension
+catalog. A missing dimension is a build error; artifact types and file
+discovery are never fallback sources.
+
+An explicit axis may define a layout-local dimension absent from the
+catalog. For a catalog-backed dimension, it may select a subset and
+change its order, but each value must retain its recorded token.
+Undeclared values and conflicting tokens are errors.
+
+Catalog membership describes producer declarations, not artifact-file
+availability. Axis resolution does not read artifact files.
 
 Expansion
 ~~~~~~~~~
 
-For each value, ``{dimension}`` substitutes the raw value verbatim in:
+For each binding, placeholders select:
 
-* Placement titles and strings within parameters, including mapping
-  keys and nested values.
-* Card titles.
-* Nested states nodes' declared values and template children.
+.. list-table::
+   :header-rows: 1
+
+   * - Placeholder
+     - Replacement
+   * - ``{sample}``
+     - Recorded token.
+   * - ``{sample.token}``
+     - Recorded token.
+   * - ``{sample.value}``
+     - Original source value.
+
+Use the owning dimension's name in place of ``sample``. Panel headings
+and read-time selections use original values, not tokens. States never
+sanitizes or recomputes a token.
+
+Expansion applies to placement titles, parameter mapping keys and
+string values at every nesting level, card titles, and both fields of
+nested explicit axis entries.
 
 Numbers, booleans, and null remain unchanged. Placement ids, policies,
-splits, dimension names, and kinds remain literal. If expanded
-parameter keys collide, the later mapping assignment wins.
+splits, dimension names, and kinds remain literal. Expanded mapping-key
+collisions are rejected at every level; expansion never overwrites data.
+
+All tabs and panels are expanded before any component renders. Missing
+catalog dimensions, conflicting bindings, malformed or unbound
+placeholders, unknown selectors, and expanded-axis or mapping-key
+collisions therefore fail before the first component render.
+Plugin availability policies and render-dependent unavailable outcomes
+are handled separately.
 
 Nested outer placeholders substitute before inner expansion. If a
 nested node reuses an outer dimension name, the outer expansion has
@@ -277,24 +309,8 @@ YAML authoring and loading
 * Theme, logo, and favicon paths are resolution strings, not states
   templates.
 
-Layouts at versions ``0.1.0``, ``0.2.0``, and ``0.3.0`` are not read.
-
-To migrate ``0.1.0``, rename ``sections`` to ``tabs`` and remove
-``toc``. For all earlier versions, set ``schema_version`` to
-``"0.4.0"`` and replace any scalar theme selection with a pair:
-
-.. code-block:: yaml
-
-   theme:
-     light: default
-     dark: themes/midnight.yaml
-
-Choose complete light and dark declarations with matching color-token
-names and categorical palette lengths. Theme files themselves remain
-single-theme declarations. If the layout omits ``theme``, it can
-continue to omit it and use the bundled default pair.
-
-Layout and manifest versions are independent. See the
+Layouts at versions ``<0.5.0`` are not supported by the current
+``workflow-coda`` version. Layout and manifest versions are independent. See the
 :doc:`layout loader API <../framework/api/layout_loader>`.
 
 Example
@@ -302,7 +318,7 @@ Example
 
 .. code-block:: yaml
 
-   schema_version: "0.4.0"
+   schema_version: "0.5.0"
    title: Run summary
    theme:
      light: default

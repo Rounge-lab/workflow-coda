@@ -55,6 +55,10 @@ Composition nodes
    :members:
    :exclude-members: model_config
 
+.. autoclass:: workflow_coda.layout.StatesNode
+   :members:
+   :exclude-members: model_config
+
 The placement
 --------------
 

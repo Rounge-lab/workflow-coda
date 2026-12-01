@@ -106,8 +106,9 @@ Repeating content for batches or samples
 
 Use ``states`` when the same report structure should read different
 artifacts for each batch, sample, patient, or other dimension. Name
-the dimension, declare its values, and move the repeated placements
-under ``children``.
+a dimension from the manifest's dimension catalog and move the repeated
+placements under ``children``. Normally, omit ``axis``: the builder uses
+the catalog's recorded bindings and order.
 
 The tutorial's small layout is a complete example:
 
@@ -132,29 +133,82 @@ The corresponding files contain:
    :caption: depth-b.json
 
 Adapt the artifact type template to the types your manifest actually
-declares. ``{batch}`` substitutes at build time into placement titles,
+declares. Each dimension binding separates an original value from its
+recorded address token:
+
+* ``{batch}`` and ``{batch.token}`` substitute the recorded token.
+* ``{batch.value}`` substitutes the original source value.
+
+For example, a binding with ``value: "Batch A"`` and ``token: a``
+can display ``Batch A`` while addressing
+``org.example.sample_metrics-a``:
+
+.. code-block:: yaml
+
+   type: states
+   dimension: batch
+   children:
+     - id: core.kpi
+       title: "Mean depth — {batch.value}"
+       parameters:
+         artifact: "org.example.sample_metrics-{batch.token}"
+         key: depth
+
+States placeholders expand at build time in placement titles,
 parameter keys and string values, and card titles. Nested parameter
 lists and mappings are included. The component id stays literal:
 ``core.kpi`` is the component for every batch, not a family of component
 ids.
 
-Values substitute verbatim. If a value is used in an artifact type, its
-spelling must produce a valid artifact address; uppercase display labels
-are not silently lowercased. States has no ``sanitize`` option.
+Values and tokens are used exactly as recorded. States has no
+``sanitize`` option and never recomputes a token from a display value.
+A token used in an artifact address must produce the address your
+manifest actually declares.
 
-If your pipeline discovers artifact families through
-``workflow-coda verify``, inspect the generated manifest before choosing
-the layout's values and address template. Verification families and
-report states are separate mechanisms: the manifest carries concrete
-artifact declarations, not the original ``for_each`` family. See
-:ref:`families-for-each`.
+Verification families and report states are separate mechanisms.
+Verification uses its own bare-placeholder language and optional
+address sanitization; report states consumes recorded value/token
+bindings. Inspect the generated manifest's dimension catalog and
+artifact declarations when choosing your report's address template.
+See :ref:`families-for-each`.
 
 Choosing an axis and its control
 --------------------------------
 
-Declare ``values`` when you want batch or sample labels in a particular
-order. The order is preserved; numeric-looking strings remain labels
-unless you explicitly declare ``kind: ordered``.
+Omit ``axis`` to use the manifest dimension named by ``dimension``.
+Catalog order is preserved. A missing catalog dimension is a build
+error: states never derives an axis from artifact types, filenames,
+or file availability.
+
+Supply a structured ``axis`` when you want a subset or a different
+order:
+
+.. code-block:: yaml
+
+   type: states
+   dimension: batch
+   axis:
+     - value: Batch B
+       token: b
+     - value: Batch A
+       token: a
+   children:
+     - id: core.kpi
+       title: "Mean depth — {batch.value}"
+       parameters:
+         artifact: "org.example.sample_metrics-{batch.token}"
+         key: depth
+
+For a catalog-backed dimension, each explicit value/token pair must
+match the catalog. The layout may select and reorder bindings, but
+cannot introduce an undeclared value or replace its recorded token.
+
+An explicit axis may also define a layout-local dimension absent
+from the catalog. Every entry requires visible-text ``value`` and
+``token`` strings. Values and tokens must each be unique; an empty
+axis is invalid. The removed ``values`` field is not accepted.
+
+Kind is declared independently of the labels:
 
 * Use ``kind: categorical`` (the default) for peers, such as batches.
   The reader gets a dropdown.
@@ -162,20 +216,13 @@ unless you explicitly declare ``kind: ordered``.
   The reader gets a single-position slider. Positions follow axis
   order, not numeric distances between labels.
 
-Controls appear automatically when the available shared axis has at
-least two values and the dimension affects content on the displayed tab.
+Numeric-looking values do not automatically make an axis ordered.
+Controls appear when the available shared axis has at least two
+values and the dimension affects content on the displayed tab.
 A genuinely singleton axis needs no control.
 
-Omit ``values`` only when the **full artifact types** are the axis you
-want. Derivation collects every manifest artifact type in declaration
-order. It does not extract filename stems, sample names, or the suffix
-of ``org.example.sample_metrics-a``; it uses that whole type string.
-This can be useful when a parameter should directly receive the selected
-artifact type.
-
-A declared empty list is an authoring error. An omitted axis derived
-from a manifest with no artifacts collapses at build time and records
-an informational ``states_empty`` diagnostic.
+Controls, panel headings, and URL selections use original values,
+not address tokens.
 
 Sharing a selection across tabs
 --------------------------------
@@ -215,10 +262,21 @@ Nest a states node when one dimension's content belongs inside another,
 such as processing steps within each batch. Use distinct dimension names
 for the two levels.
 
-The builder expands the outer value first, then the inner value. Both
-placeholders can occur in a child title or artifact address. Declared
-inner values can also contain the outer placeholder: an inner value
-``"{batch}-final"`` becomes ``"a-final"`` during batch ``a``'s expansion.
+The builder expands the outer binding first, then the inner binding.
+Both dimensions' selectors can occur in a child title or artifact
+address. Both fields of a nested explicit axis entry can also use
+outer placeholders:
+
+.. code-block:: yaml
+
+   axis:
+     - value: "{batch.value} / Final"
+       token: "{batch.token}-final"
+
+For a binding with ``value: "Batch A"`` and ``token: a``, this becomes
+``value: "Batch A / Final"`` and ``token: a-final``. The expanded
+inner axis is then checked for valid fields, unique values and tokens,
+and agreement with any catalog dimension it names.
 
 At read time, inner choices come from nodes in the selected outer
 context. Changing the batch can therefore change the available step
@@ -228,7 +286,7 @@ does not exist in the new context is retained in the URL; feedback
 explains the mismatch and the affected dimension remains stacked.
 
 Avoid nesting a dimension inside itself. Although build-time substitution
-uses the outer round's value for a shadowed placeholder, read-time
+uses the outer round's binding for a shadowed placeholder, read-time
 selection still treats the dimension as one global key. It cannot provide
 two independent selections for that name.
 
@@ -241,19 +299,24 @@ Combining states with markdown variables
 
 States placeholders and ``core.markdown`` variables have different jobs:
 
-* ``{batch}`` receives an axis value during report building.
+* ``{batch}`` and ``{batch.token}`` receive the recorded address token
+  during report building.
+* ``{batch.value}`` receives the original source value during report
+  building.
 * ``{{ depth }}`` receives a value from the markdown component's JSON
   artifact during component rendering.
 
 In string-valued ``core.markdown.text``, valid double-brace variables
-survive states expansion. You can combine the two languages in a sentence
-such as ``Batch {batch}: **{{ depth }}**``, backed by the artifact type
-``org.example.sample_metrics-{batch}`` from the two-batch example above.
+survive every states expansion round. You can combine the languages
+in ``Batch {batch.value}: **{{ depth }}**``, backed by an artifact
+address such as ``org.example.sample_metrics-{batch.token}``.
 
-This exception belongs only to that component's ``text`` string. Titles,
-artifact addresses, parameter keys, other components' parameters, and
-non-string ``text`` values do not gain a double-brace exemption.
-Malformed opening braces still teach.
+This exception belongs only to that component's original ``text``
+string parameter. Titles, artifact addresses, parameter keys, other
+components' parameters, and non-string ``text`` values do not gain a
+double-brace exemption. A parameter key that expands into ``text``
+does not gain the exemption either. Malformed opening braces still
+teach.
 
 Linking to a selected report view
 ---------------------------------
@@ -269,8 +332,9 @@ The tab id is the generated panel id. Tab navigation writes it for you;
 you can also inspect the panel's ``id`` in the HTML. A fragment containing
 only ``#state.batch=b`` selects the batch and uses the default tab.
 
-Raw values are percent-encoded, not slugified. For example, ``Run A``
-is addressed as ``Run%20A``; ``Run A`` and ``run-a`` remain distinct.
+Original values are percent-encoded, not slugified. For example,
+``Run A`` is addressed as ``Run%20A``; ``Run A`` and ``run-a`` remain
+distinct. A binding's address token is not its URL selection value.
 The simplest way to obtain a valid link is to select the desired view
 with the controls and copy the resulting URL.
 
@@ -308,6 +372,23 @@ building; it cannot fetch or rebuild a missing panel.
 Place ``type: diagnostics`` outside the repeated states subtree if you
 want one copy of the build ledger. A marker inside states is repeated
 with the template, and every copy shows the same complete ledger.
+
+Expansion errors fail before rendering
+---------------------------------------
+
+The builder prepares every tab and every states panel before the
+first component render. A problem in a later tab, panel, or nested
+axis therefore cannot follow an earlier component render.
+
+Preparation checks catalog lookup and agreement, expanded axes,
+placeholder syntax and selectors, and expanded parameter keys.
+Distinct mapping keys must remain distinct after expansion at every
+nesting level; collisions are rejected, never silently overwritten.
+
+This is an expansion boundary, not a preflight of plugin behavior.
+Component resolution policies still apply during the subsequent
+walk, and ``on_unavailable`` depends on the component's rendered
+outcome.
 
 Budgeting and checking the complete report
 ------------------------------------------
@@ -370,11 +451,11 @@ The diagnostics ledger
 -----------------------
 
 The framework records everything noteworthy about a build:
-informational notes (the default theme, an omitted logo or
-favicon, an empty derived states axis), problems (a missing component,
-a plugin excluded over schema versions), and per-component facts
-(an unavailable outcome under ``skip``). The ledger always records;
-the panel renders only where the layout places ``type: diagnostics``.
+informational notes (the default theme or an omitted logo or favicon),
+problems (a missing component or a plugin excluded over schema
+versions), and per-component facts (an unavailable outcome under
+``skip``). The ledger always records; the panel renders only where
+the layout places ``type: diagnostics``.
 
 Place the marker while constructing the report — it is where the
 framework talks to you about your own report — and drop it when the
@@ -444,8 +525,13 @@ meet:
   typo), a value of the wrong shape, a duplicated mapping key.
   The message identifies the offending location; duplicate-key
   messages also name the line.
-* A states template with a malformed or unbound placeholder.
-  The error names the layout and offending template.
+* A states template with a malformed or unbound placeholder, an
+  unknown selector, or parameter keys that collide after expansion.
+  The error names the layout and offending template or keys.
+* A missing manifest dimension, an explicit axis that disagrees with
+  its catalog, or an invalid expanded nested axis. These are
+  authoring errors, not missing-data outcomes, and fail before any
+  component renders.
 * A theme or asset that will not load — a missing file, an
   unsupported extension, an image that does not match its
   extension, or a color literal where a token belongs

@@ -321,7 +321,6 @@ def test_report_identity_teaches_literal_text_not_wrapping(
 ) -> None:
     payload = _payload(_states(axis=_axis("A")))
     payload[field] = "Report {batch}"
-    # Keep the rest unchanged.
     path = _write(tmp_path, payload)
     with pytest.raises(LayoutError, match=re.escape(_UNBINDABLE_FIX)) as excinfo:
         load_layout(path)

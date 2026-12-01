@@ -5,10 +5,9 @@ tabs:
     components:
       - type: states
         dimension: batch
-        axis: [{"value": a, "token": a}, {"value": b, "token": b}]
         children:
           - id: core.kpi
-            title: "Mean depth — batch {batch}"
+            title: "Mean depth — batch {batch.value}"
             parameters:
-              artifact: "org.example.sample_metrics-{batch}"
+              artifact: "org.example.sample_metrics-{batch.token}"
               key: depth
