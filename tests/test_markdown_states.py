@@ -1,8 +1,9 @@
-"""Compatibility between states placeholders and markdown variables.
+"""Compatibility between permissive parameters and markdown variables.
 
-Valid artifact-backed markdown variables are opaque only within
-string-valued core.markdown.text. Everything else retains the strict
-states opening-brace language.
+Layout-owned titles retain strict states validation. Parameters pass
+through outside states and receive permissive binding substitution
+inside states. Valid artifact-backed markdown variables remain opaque
+only within string-valued core.markdown.text.
 """
 
 import json
@@ -18,13 +19,13 @@ from factories import (
 )
 
 from workflow_coda.artifact_store import ArtifactStore, JsonValue
-from workflow_coda.builder import build_report
+from workflow_coda.builder import _expand_parameters, build_report
 from workflow_coda.components import ComponentStatus
 from workflow_coda.core.plugin import get_plugin
 from workflow_coda.errors import LayoutError, SpecError
 from workflow_coda.layout import ComponentPlacement, StatesNode
 from workflow_coda.layout_loader import load_layout
-from workflow_coda.manifest import ReportManifest
+from workflow_coda.manifest import DimensionValue, ReportManifest
 from workflow_coda.registry import PluginRegistry
 from workflow_coda.report import (
     ComponentEntry,
@@ -147,65 +148,58 @@ def test_loader_preserves_markdown_text(tmp_path: Path, text: str) -> None:
     [
         "Batch {batch}: {{ depth }}",
         "a {{ b",
+        '{"literal": true}',
+        ".example { color: red; }",
     ],
 )
-def test_loader_rejects_unprotected_braces_outside_states(
+def test_loader_preserves_arbitrary_parameter_braces_outside_states(
     tmp_path: Path, text: str
 ) -> None:
-    # Direct component rendering permits unclosed '{{', but layouts
-    # retain their strict opening-brace rule.
-    path = _write_layout(tmp_path, _markdown(text))
-    with pytest.raises(LayoutError, match=re.escape(_COMPOSITION_FIX)) as excinfo:
-        load_layout(path)
-    message = str(excinfo.value)
-    assert str(path) in message
-    assert repr(text) in message
+    layout = load_layout(_write_layout(tmp_path, _markdown(text)))
+    (placement,) = layout.tabs[0].components
+    assert isinstance(placement, ComponentPlacement)
+    assert placement.parameters["text"] == text
 
 
 @pytest.mark.parametrize(
-    ("placement", "where"),
+    "placement",
     [
-        (
-            {"id": "example.prose", "parameters": {"text": "{{ depth }}"}},
-            "parameter 'text'",
-        ),
-        (
-            {
-                "id": "core.markdown",
-                "parameters": {"text": "Static", "artifact": "{{ depth }}"},
-            },
-            "parameter 'artifact'",
-        ),
-        (
-            {
-                "id": "core.markdown",
-                "title": "{{ depth }}",
-                "parameters": {"text": "Static"},
-            },
-            "'s title",
-        ),
-        (
-            {
-                "id": "core.markdown",
-                "parameters": {"text": "Static", "{{ depth }}": "value"},
-            },
-            "parameter key '{{ depth }}'",
-        ),
-        (
-            {"id": "core.markdown", "parameters": {"text": ["{{ depth }}"]}},
-            "parameter 'text'[0]",
-        ),
+        {"id": "example.prose", "parameters": {"text": "{{ depth }}"}},
+        {
+            "id": "core.markdown",
+            "parameters": {"text": "Static", "artifact": "{{ depth }}"},
+        },
+        {
+            "id": "core.markdown",
+            "parameters": {"text": "Static", "{{ depth }}": "value"},
+        },
+        {"id": "core.markdown", "parameters": {"text": ["{{ depth }}"]}},
     ],
 )
-def test_loader_does_not_extend_the_markdown_exemption(
-    tmp_path: Path, placement: dict[str, JsonValue], where: str
+def test_loader_preserves_braces_in_all_component_parameters(
+    tmp_path: Path, placement: dict[str, JsonValue]
 ) -> None:
-    path = _write_layout(tmp_path, placement)
+    layout = load_layout(_write_layout(tmp_path, placement))
+    (loaded,) = layout.tabs[0].components
+    assert isinstance(loaded, ComponentPlacement)
+    assert loaded.parameters == placement["parameters"]
+
+
+def test_loader_still_rejects_braces_in_placement_titles(tmp_path: Path) -> None:
+    path = _write_layout(
+        tmp_path,
+        {
+            "id": "core.markdown",
+            "title": "{{ depth }}",
+            "parameters": {"text": "Static"},
+        },
+    )
     with pytest.raises(LayoutError, match=re.escape(_COMPOSITION_FIX)) as excinfo:
         load_layout(path)
+
     message = str(excinfo.value)
     assert str(path) in message
-    assert where in message
+    assert "'s title" in message
     assert "{{ depth }}" in message
 
 
@@ -329,15 +323,32 @@ def test_nested_states_preserve_markdown_variables_in_both_rounds(
     _assert_no_plugin_bugs(document)
 
 
+def test_states_reject_invalid_title_before_component_rendering(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    placement: dict[str, JsonValue] = {
+        "id": "core.markdown",
+        "title": "{{ depth }}",
+        "parameters": {"text": "Static"},
+    }
+    path = _write_layout(tmp_path, _states("batch", ["A"], placement))
+
+    def unexpected_render(*args: object, **kwargs: object) -> None:
+        pytest.fail("a component rendered before invalid title expansion was rejected")
+
+    monkeypatch.setattr("workflow_coda.builder._render", unexpected_render)
+    with pytest.raises(LayoutError) as excinfo:
+        build_report(path, _store(tmp_path, []), _core_registry())
+
+    assert str(path) in str(excinfo.value)
+    assert isinstance(excinfo.value.__cause__, SpecError)
+
+
 @pytest.mark.parametrize(
     "placement",
     [
         {"id": "example.prose", "parameters": {"text": "{{ depth }}"}},
-        {
-            "id": "core.markdown",
-            "title": "{{ depth }}",
-            "parameters": {"text": "Static"},
-        },
         _markdown("{{ depth }} {other}"),
         _markdown("a {{ b"),
         {
@@ -351,37 +362,57 @@ def test_nested_states_preserve_markdown_variables_in_both_rounds(
         },
     ],
 )
-def test_states_reject_unprotected_braces_before_component_rendering(
+def test_parameter_expansion_preserves_component_owned_braces(
     tmp_path: Path,
     placement: dict[str, JsonValue],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    path = _write_layout(tmp_path, _states("batch", ["A"], placement))
-
-    def unexpected_render(*args: object, **kwargs: object) -> None:
-        pytest.fail("a component rendered before invalid expansion was rejected")
-
-    monkeypatch.setattr("workflow_coda.builder._render", unexpected_render)
-    with pytest.raises(LayoutError) as excinfo:
-        build_report(path, _store(tmp_path, []), _core_registry())
-    assert str(path) in str(excinfo.value)
-    assert isinstance(excinfo.value.__cause__, SpecError)
+    model = ComponentPlacement.model_validate(placement)
+    expanded = _expand_parameters(
+        model,
+        dimension="batch",
+        binding=DimensionValue(value="Batch A", token="a"),
+        path=tmp_path / "report_layout.yaml",
+    )
+    assert expanded == model.parameters
 
 
 def test_expanded_parameter_key_does_not_gain_the_text_exemption(
     tmp_path: Path,
 ) -> None:
-    # Eligibility belongs to the original key. Expanding '{batch}'
-    # into 'text' must not turn arbitrary parameter data into markdown.
-    placement: dict[str, JsonValue] = {
-        "id": "core.markdown",
-        "parameters": {"{batch}": "{{ depth }}"},
-    }
-    path = _write_layout(tmp_path, _states("batch", ["text"], placement))
-    with pytest.raises(LayoutError) as excinfo:
-        build_report(path, _store(tmp_path, []), _core_registry())
-    assert str(path) in str(excinfo.value)
-    assert isinstance(excinfo.value.__cause__, SpecError)
+    placement = ComponentPlacement(
+        id="core.markdown",
+        parameters={"{batch}": "{{batch}}"},
+    )
+    expanded = _expand_parameters(
+        placement,
+        dimension="batch",
+        binding=DimensionValue(value="Text", token="text"),
+        path=tmp_path / "report_layout.yaml",
+    )
+
+    # The original key is not 'text', so this round does not protect
+    # its value as a markdown variable. Exact substring substitution
+    # replaces the inner '{batch}' occurrence.
+    assert expanded == {"text": "{text}"}
+
+
+def test_original_markdown_text_key_keeps_current_dimension_variable_opaque(
+    tmp_path: Path,
+) -> None:
+    placement = ComponentPlacement(
+        id="core.markdown",
+        parameters={
+            "text": "{{batch}} / {batch} / {batch.token} / {batch.value}",
+        },
+    )
+    expanded = _expand_parameters(
+        placement,
+        dimension="batch",
+        binding=DimensionValue(value="Batch A", token="a"),
+        path=tmp_path / "report_layout.yaml",
+    )
+
+    assert expanded == {"text": "{{batch}} / a / a / Batch A"}
 
 
 @pytest.mark.parametrize("template_first", [False, True])

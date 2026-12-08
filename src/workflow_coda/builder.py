@@ -92,7 +92,11 @@ from .report import (
     StatePanel,
     StatesEntry,
 )
-from .states_expansion import expand_template, substitute_binding
+from .states_expansion import (
+    expand_parameter_template,
+    expand_template,
+    substitute_parameter_binding,
+)
 from .theme import (
     DEFAULT_THEME_PAIR,
     Theme,
@@ -608,37 +612,27 @@ def _expand_markdown_text(
     *,
     dimension: str,
     binding: DimensionValue,
-    bound: tuple[str, ...],
-    path: Path,
 ) -> str:
-    """Expand states text between valid markdown artifact variables.
-
-    Valid markdown variables are opaque only within string-valued
-    ``core.markdown.text``. This helper preserves their exact spelling;
-    malformed braces and unbound states placeholders still reach the
-    strict expansion engine. The joined result is never re-expanded.
-    """
+    """Expand layout bindings between opaque markdown artifact variables."""
     parts: list[str] = []
     cursor = 0
+
     for match in MARKDOWN_VARIABLE_RE.finditer(text):
         parts.append(
-            expand_template(
+            expand_parameter_template(
                 text[cursor : match.start()],
                 dimension=dimension,
                 binding=binding,
-                path=path,
-                scope=bound,
             )
         )
         parts.append(match.group(0))
         cursor = match.end()
+
     parts.append(
-        expand_template(
+        expand_parameter_template(
             text[cursor:],
             dimension=dimension,
             binding=binding,
-            path=path,
-            scope=bound,
         )
     )
     return "".join(parts)
@@ -649,22 +643,23 @@ def _expand_parameters(
     *,
     dimension: str,
     binding: DimensionValue,
-    bound: tuple[str, ...],
     path: Path,
 ) -> dict[str, JsonValue]:
-    """Expand parameter keys and values in their declared order.
+    """Expand recognized layout bindings in component-owned parameters.
 
-    Valid markdown variables are opaque only within string-valued
-    ``core.markdown.text``. Eligibility uses the original placement id
-    and parameter key, never the expanded key. Other values recurse
-    through the ordinary states engine. Expanded keys must be unique
-    at every mapping level; collisions never overwrite parameters.
+    Other text passes through unchanged. Valid markdown artifact
+    variables remain opaque only within string-valued core.markdown.text.
+    Eligibility uses the original placement id and parameter key.
+    Expanded mapping keys must remain unique at every nesting level.
     """
     parameters: dict[str, JsonValue] = {}
     originals: dict[str, str] = {}
+
     for key, value in placement.parameters.items():
-        expanded_key = expand_template(
-            key, dimension=dimension, binding=binding, path=path, scope=bound
+        expanded_key = expand_parameter_template(
+            key,
+            dimension=dimension,
+            binding=binding,
         )
         claim_expanded_key(
             originals,
@@ -674,15 +669,23 @@ def _expand_parameters(
             raw=binding.value,
             path=path,
         )
+
         if placement.id == "core.markdown" and key == "text" and isinstance(value, str):
             expanded_value: JsonValue = _expand_markdown_text(
-                value, dimension=dimension, binding=binding, bound=bound, path=path
+                value,
+                dimension=dimension,
+                binding=binding,
             )
         else:
-            expanded_value = substitute_binding(
-                value, dimension=dimension, binding=binding, path=path, scope=bound
+            expanded_value = substitute_parameter_binding(
+                value,
+                dimension=dimension,
+                binding=binding,
+                path=path,
             )
+
         parameters[expanded_key] = expanded_value
+
     return parameters
 
 
@@ -712,7 +715,10 @@ def _expand_placement(
         else None
     )
     parameters = _expand_parameters(
-        placement, dimension=dimension, binding=binding, bound=bound, path=path
+        placement,
+        dimension=dimension,
+        binding=binding,
+        path=path,
     )
     return placement.model_copy(update={"title": title, "parameters": parameters})
 
