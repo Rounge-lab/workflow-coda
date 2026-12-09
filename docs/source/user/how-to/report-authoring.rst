@@ -58,9 +58,10 @@ keys:
 * ``title`` — optional; a name for *this instance*, overriding the
   component's default card title.
 * ``parameters`` — the component's own configuration. Outside states,
-  these pass to its render call as written; inside states, the framework
-  first expands states placeholders. Every component documents and
-  validates its own parameter vocabulary.
+  these pass to its render call as written. Inside states, the framework
+  substitutes recognized placeholders for each active layout dimension;
+  other brace syntax passes through unchanged. Every component documents
+  and validates its own parameter vocabulary.
 
 The same component may be placed any number of times, each with its
 own title and parameters.
@@ -171,6 +172,50 @@ address sanitization; report states consumes recorded value/token
 bindings. Inspect the generated manifest's dimension catalog and
 artifact declarations when choosing your report's address template.
 See :ref:`families-for-each`.
+
+Component-owned parameter syntax
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Parameters may contain syntax belonging to a component, including
+single-brace templates, JSON, or CSS. Outside states, parameter keys
+and values pass through unchanged.
+
+Inside states, the builder substitutes exact occurrences of
+``{dimension}``, ``{dimension.token}``, and ``{dimension.value}``
+for the dimension being expanded. This applies recursively to mapping
+keys and string values, including those inside lists. Unknown dimension
+names, unsupported selectors, and other brace syntax remain unchanged.
+
+For example, inside a ``batch`` states node whose token is ``a``:
+
+.. code-block:: text
+
+   org.example.fastqc.{batch}.{sample}
+
+becomes:
+
+.. code-block:: text
+
+   org.example.fastqc.a.{sample}
+
+The remaining ``{sample}`` may be expanded by a nested sample states
+node, or interpreted by the component. If neither owns it, it remains
+literal. Passing text through does not guarantee that a component
+accepts it: the component still validates its own configuration.
+
+Substitution is exact substring replacement, with no escape syntax.
+In ordinary parameter text, ``{{batch}}`` therefore becomes ``{a}``.
+Valid markdown variables have the separate protection described under
+`Combining states with markdown variables`_.
+
+Replacement text is not scanned again within the same expansion round.
+A later nested states round may encounter and substitute placeholders
+introduced by an earlier replacement.
+
+Layout-owned titles and explicit-axis templates remain strict.
+Malformed placeholders, unsupported selectors, and dimensions outside
+their permitted scope are errors in those fields. Component ids remain
+literal.
 
 Choosing an axis and its control
 --------------------------------
@@ -329,12 +374,20 @@ survive every states expansion round. You can combine the languages
 in ``Batch {batch.value}: **{{ depth }}**``, backed by an artifact
 address such as ``org.example.sample_metrics-{batch.token}``.
 
-This exception belongs only to that component's original ``text``
-string parameter. Titles, artifact addresses, parameter keys, other
-components' parameters, and non-string ``text`` values do not gain a
-double-brace exemption. A parameter key that expands into ``text``
-does not gain the exemption either. Malformed opening braces still
-teach.
+This protection belongs only to the component's original ``text``
+string parameter. Parameter keys, artifact addresses, other components'
+parameters, and non-string ``text`` values use ordinary permissive
+parameter substitution. A parameter key that expands into ``text``
+does not gain protection during that expansion round.
+
+Without this protection, a recognized single-brace occurrence inside
+double braces can still be substituted. For example, ordinary parameter
+text ``{{batch}}`` becomes ``{a}`` when the batch token is ``a``.
+Other brace syntax remains unchanged. The markdown component itself
+still validates and resolves its variables during rendering.
+
+Titles remain strict layout-owned templates; markdown-variable syntax
+does not exempt them from states validation.
 
 Linking to a selected report view
 ---------------------------------
@@ -399,7 +452,10 @@ first component render. A problem in a later tab, panel, or nested
 axis therefore cannot follow an earlier component render.
 
 Preparation checks catalog lookup and agreement, expanded axes,
-placeholder syntax and selectors, and expanded parameter keys.
+strict placeholder syntax and scope in layout-owned titles and axis
+templates, and expanded parameter keys. Parameter text uses permissive
+substitution rather than strict placeholder validation.
+
 Distinct mapping keys must remain distinct after expansion at every
 nesting level; collisions are rejected, never silently overwritten.
 
@@ -546,9 +602,11 @@ meet:
   typo), a value of the wrong shape, a duplicated mapping key.
   The message identifies the offending location; duplicate-key
   messages also name the line.
-* A states template with a malformed or unbound placeholder, an
-  unknown selector, or parameter keys that collide after expansion.
-  The error names the layout and offending template or keys.
+* A layout-owned title or explicit-axis template with a malformed or
+  unbound placeholder or an unknown selector, or parameter keys that
+  collide after expansion. The error names the layout and offending
+  template or keys. Other brace syntax in parameters passes through
+  for component interpretation.
 * A missing manifest dimension, an explicit axis that disagrees with
   its catalog, or an invalid expanded nested axis. These are
   authoring errors, not missing-data outcomes, and fail before any

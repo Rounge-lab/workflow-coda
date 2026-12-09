@@ -321,9 +321,6 @@ def test_states_nests_through_existing_compositions_and_loads(tmp_path: Path) ->
     "node",
     [
         _placement(title="QC {batch}"),
-        _placement(parameters={"label": "{batch}"}),
-        _placement(parameters={"{batch}": "value"}),
-        _placement(parameters={"nested": [{"label": "{batch}"}]}),
         {"type": "card", "title": "QC {batch}", "children": [_placement()]},
         _placement(title="Malformed {"),
     ],
@@ -336,6 +333,39 @@ def test_orphan_composition_strings_teach_wrapping(
         load_layout(path)
     assert str(path) in str(excinfo.value)
     assert "{" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        {"label": "{batch}"},
+        {"{batch}": "value"},
+        {"nested": [{"label": "{batch}"}]},
+        {"label": "{sample.unknown}"},
+        {"label": "Malformed {"},
+        {"label": '{"literal": true}'},
+        {"label": ".example { color: red; }"},
+    ],
+)
+@pytest.mark.parametrize("inside_states", [False, True])
+def test_loader_preserves_component_owned_parameter_braces(
+    tmp_path: Path,
+    parameters: dict[str, JsonValue],
+    inside_states: bool,
+) -> None:
+    placement = _placement(parameters=parameters)
+    node = (
+        _states(axis=_axis("A"), children=[placement]) if inside_states else placement
+    )
+    layout = _load(tmp_path, node)
+    (loaded,) = layout.tabs[0].components
+
+    if inside_states:
+        assert isinstance(loaded, StatesNode)
+        (loaded,) = loaded.children
+
+    assert isinstance(loaded, ComponentPlacement)
+    assert loaded.parameters == parameters
 
 
 @pytest.mark.parametrize("field", ["title", "subtitle", "author", "version"])

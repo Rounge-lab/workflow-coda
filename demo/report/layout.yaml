@@ -452,6 +452,30 @@ tabs:
                   artifact: "org.example.list.{sample.token}"
                   key: value
                   caption: "Display: {sample.value}; token: {sample.token}. List A is 11; List B is 22."
+              - id: core.markdown
+                title: "Parameter syntax for {sample.value}"
+                parameters:
+                  artifact: "org.example.list.{sample.token}"
+                  text: |
+                    Selected list: **{sample.value}**.
+                    Address token: `{sample.token}`.
+                    Artifact-backed value: **{{ value }}**.
+
+                    List A should show 11; List B should show 22.
+                    In the block below, sample placeholders should expand,
+                    while the unknown batch dimension, unsupported selector,
+                    and ordinary JSON/CSS braces should remain literal.
+
+                    ```text
+                    Partial address: org.example.fastqc.{sample}.{batch}
+                    Unsupported selector: {sample.slug}
+                    JSON: {"literal": true}
+                    CSS: .example { color: red; }
+                    Artifact-backed value in code: {{ value }}
+                    ```
+
+                    Check that no unexpected failure card or plugin-bug
+                    diagnostic appears.
 
       - type: states
         dimension: point
@@ -511,6 +535,24 @@ tabs:
             ```text
             depth = {{ depth }}
             ```
+
+      - id: core.markdown
+        title: Component-owned braces outside states
+        parameters:
+          text: |
+            Outside states, parameter text passes through unchanged.
+            Single-brace placeholders, JSON braces, CSS braces, and an
+            unclosed double brace should all remain literal below.
+
+            ```text
+            Address template: org.example.fastqc.{batch}.{sample}
+            Unsupported selector: {batch.slug}
+            JSON: {"literal": true}
+            CSS: .example { color: red; }
+            Unclosed double brace: a {{ b
+            ```
+
+            None of these lines should cause a layout expansion error.
 
       - type: row
         children:

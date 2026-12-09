@@ -1,8 +1,16 @@
 """Report states expansion using recorded value/token bindings.
 
+Layout-owned titles and explicit-axis templates use strict placeholder
+syntax and scope validation. Component parameters use permissive exact
+substitution: recognized placeholders for the current dimension expand,
+while unknown dimensions, unsupported selectors, and other brace syntax
+remain unchanged.
+
+Replacement text is not scanned again within the same expansion round;
+later nested rounds may encounter it. Recursive mapping expansion rejects
+key collisions rather than overwriting data.
+
 Verification retains its separate bare-placeholder language.
-Only opening braces introduce placeholders; lone closing braces
-remain literal. Replacement text is not scanned again in this round.
 """
 
 import re
@@ -149,4 +157,88 @@ def substitute_binding(
                 scope=scope,
             )
         return expanded
+    return value
+
+
+def expand_parameter_template(
+    text: str,
+    *,
+    dimension: str,
+    binding: DimensionValue,
+) -> str:
+    """Substitute recognized placeholders for this layout dimension only.
+
+    Unknown dimensions, unsupported selectors, and arbitrary brace
+    syntax remain unchanged for component interpretation. Replacement
+    text is not scanned again within this round; later nested layout
+    rounds may encounter it.
+    """
+    pattern = re.compile(
+        r"\{" + re.escape(dimension) + r"(?:\.(?P<selector>token|value))?\}"
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        if match.group("selector") == "value":
+            return binding.value
+        return binding.token
+
+    return pattern.sub(replace, text)
+
+
+def substitute_parameter_binding(
+    value: JsonValue,
+    *,
+    dimension: str,
+    binding: DimensionValue,
+    path: Path,
+) -> JsonValue:
+    """Expand component parameters recursively, rejecting key collisions."""
+    if isinstance(value, str):
+        return expand_parameter_template(
+            value,
+            dimension=dimension,
+            binding=binding,
+        )
+
+    if isinstance(value, list):
+        return [
+            substitute_parameter_binding(
+                item,
+                dimension=dimension,
+                binding=binding,
+                path=path,
+            )
+            for item in value
+        ]
+
+    if isinstance(value, dict):
+        # Keep this dependency deferred during package initialization.
+        from .expansion import claim_expanded_key
+
+        expanded: dict[str, JsonValue] = {}
+        originals: dict[str, str] = {}
+
+        for key, item in value.items():
+            expanded_key = expand_parameter_template(
+                key,
+                dimension=dimension,
+                binding=binding,
+            )
+            claim_expanded_key(
+                originals,
+                key=key,
+                expanded=expanded_key,
+                dimension=dimension,
+                raw=binding.value,
+                path=path,
+            )
+            expanded[expanded_key] = substitute_parameter_binding(
+                item,
+                dimension=dimension,
+                binding=binding,
+                path=path,
+            )
+
+        return expanded
+
     return value

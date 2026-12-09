@@ -1058,3 +1058,162 @@ def test_invalid_later_states_title_prevents_component_render(
                 ],
             },
         )
+
+
+@pytest.mark.parametrize("inside_states", [False, True])
+def test_component_owned_parameter_syntax_reaches_renderer(
+    tmp_path: Path,
+    inside_states: bool,
+) -> None:
+    parameters: dict[str, JsonValue] = {
+        "artifact": "org.example.fastqc.{batch}.{sample}",
+        "selectors": "{batch}|{batch.token}|{batch.value}",
+        "unsupported": "{batch.slug}|{sample.unknown}",
+        "literal": '{"literal": true} / .example { color: red; }',
+        "nested": [{"key-{batch}": ["{sample}", "Malformed {", True, None]}],
+    }
+    seen: list[dict[str, JsonValue]] = []
+
+    def record(
+        _context: RenderContext,
+        _info: PlacementInfo,
+        received: ComponentParameters,
+    ) -> RenderedComponent:
+        seen.append(deepcopy(dict(received)))
+        return RenderedComponent.from_html("<p>ok</p>")
+
+    placement = _placement(parameters=parameters)
+    node = (
+        _states(
+            axis=[{"value": "Batch A", "token": "a"}],
+            children=[placement],
+        )
+        if inside_states
+        else placement
+    )
+    document = _build(tmp_path, node, render=record)
+
+    expected = (
+        {
+            "artifact": "org.example.fastqc.a.{sample}",
+            "selectors": "a|a|Batch A",
+            "unsupported": "{batch.slug}|{sample.unknown}",
+            "literal": '{"literal": true} / .example { color: red; }',
+            "nested": [{"key-a": ["{sample}", "Malformed {", True, None]}],
+        }
+        if inside_states
+        else parameters
+    )
+    assert seen == [expected]
+    assert not any(
+        diagnostic.kind is DiagnosticKind.PLUGIN_BUG
+        for diagnostic in document.diagnostics
+    )
+
+
+def test_parameter_replacement_text_can_expand_in_a_later_nested_round(
+    tmp_path: Path,
+) -> None:
+    seen: list[dict[str, JsonValue]] = []
+
+    def record(
+        _context: RenderContext,
+        _info: PlacementInfo,
+        parameters: ComponentParameters,
+    ) -> RenderedComponent:
+        seen.append(deepcopy(dict(parameters)))
+        return RenderedComponent.from_html("<p>ok</p>")
+
+    _build(
+        tmp_path,
+        _states(
+            axis=[{"value": "{sample.value}", "token": "a"}],
+            children=[
+                _states(
+                    dimension="sample",
+                    axis=[{"value": "Sample One", "token": "s1"}],
+                    children=[
+                        _placement(
+                            parameters={
+                                "inserted": "{batch.value}",
+                                "direct": "{sample.token}",
+                            }
+                        )
+                    ],
+                )
+            ],
+        ),
+        render=record,
+    )
+
+    assert seen == [{"inserted": "Sample One", "direct": "s1"}]
+
+
+def test_outer_parameter_round_wins_when_inner_dimension_shadows_it(
+    tmp_path: Path,
+) -> None:
+    seen: list[dict[str, JsonValue]] = []
+
+    def record(
+        _context: RenderContext,
+        _info: PlacementInfo,
+        parameters: ComponentParameters,
+    ) -> RenderedComponent:
+        seen.append(deepcopy(dict(parameters)))
+        return RenderedComponent.from_html("<p>ok</p>")
+
+    _build(
+        tmp_path,
+        _states(
+            axis=[{"value": "Outer Batch", "token": "outer"}],
+            children=[
+                _states(
+                    axis=[{"value": "Inner Batch", "token": "inner"}],
+                    children=[
+                        _placement(
+                            parameters={
+                                "binding": "{batch}|{batch.token}|{batch.value}",
+                            }
+                        )
+                    ],
+                )
+            ],
+        ),
+        render=record,
+    )
+
+    assert seen == [{"binding": "outer|outer|Outer Batch"}]
+
+
+@pytest.mark.parametrize("field", ["value", "token"])
+@pytest.mark.parametrize(
+    "text",
+    ["{other}", "{batch.slug}", "Malformed {"],
+)
+def test_nested_axis_fields_retain_strict_template_validation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    text: str,
+) -> None:
+    entry: dict[str, JsonValue] = {"value": "Sample One", "token": "s1"}
+    entry[field] = text
+
+    def unexpected_render(*args: object, **kwargs: object) -> None:
+        pytest.fail("invalid nested axis reached component rendering")
+
+    monkeypatch.setattr("workflow_coda.builder._render", unexpected_render)
+
+    with pytest.raises(LayoutError) as excinfo:
+        _build(
+            tmp_path,
+            _states(
+                axis=_axis("A"),
+                children=[
+                    _placement(),
+                    _states(dimension="sample", axis=[entry]),
+                ],
+            ),
+        )
+
+    assert isinstance(excinfo.value.__cause__, SpecError)

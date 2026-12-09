@@ -2,11 +2,14 @@ from pathlib import Path
 
 import pytest
 
+from workflow_coda.artifact_store import JsonValue
 from workflow_coda.errors import SpecError
 from workflow_coda.manifest import DimensionValue
 from workflow_coda.states_expansion import (
+    expand_parameter_template,
     expand_template,
     substitute_binding,
+    substitute_parameter_binding,
     validate_template_scope,
 )
 
@@ -150,3 +153,98 @@ def test_scope_validation_accepts_literal_text_without_bindings() -> None:
         path=Path("layout.yaml"),
         scope=(),
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "{sample}|{sample.token}|{sample.value}",
+            "sample-a|sample-a|Sample A",
+        ),
+        (
+            "qc.{sample}.{batch}",
+            "qc.sample-a.{batch}",
+        ),
+        (
+            "{sample.slug}|{batch.value}|{sample.value.extra}",
+            "{sample.slug}|{batch.value}|{sample.value.extra}",
+        ),
+        (
+            '{"literal": true} / .example { color: red; } / malformed {',
+            '{"literal": true} / .example { color: red; } / malformed {',
+        ),
+        (
+            "{{sample}}",
+            "{sample-a}",
+        ),
+    ],
+)
+def test_parameter_templates_substitute_only_recognized_occurrences(
+    text: str, expected: str
+) -> None:
+    assert (
+        expand_parameter_template(
+            text,
+            dimension="sample",
+            binding=_BINDING,
+        )
+        == expected
+    )
+
+
+def test_parameter_replacement_text_is_not_reparsed_in_same_round() -> None:
+    assert (
+        expand_parameter_template(
+            "{sample.value}",
+            dimension="sample",
+            binding=DimensionValue(value="{sample.token}", token="sample-a"),
+        )
+        == "{sample.token}"
+    )
+
+
+def test_parameter_binding_recurses_without_interpreting_other_braces() -> None:
+    assert substitute_parameter_binding(
+        {
+            "{sample.token}": [
+                "{sample.value}",
+                {"{sample}": "qc.{sample}.{batch}"},
+                "{sample.slug}",
+                '{"literal": true}',
+                12,
+                1.5,
+                True,
+                None,
+            ]
+        },
+        dimension="sample",
+        binding=_BINDING,
+        path=Path("layout.yaml"),
+    ) == {
+        "sample-a": [
+            "Sample A",
+            {"sample-a": "qc.sample-a.{batch}"},
+            "{sample.slug}",
+            '{"literal": true}',
+            12,
+            1.5,
+            True,
+            None,
+        ]
+    }
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_parameter_selectors_cannot_overwrite_mapping_keys(nested: bool) -> None:
+    value: JsonValue = {"{sample}": 1, "{sample.token}": 2}
+    if nested:
+        value = {"nested": [value]}
+
+    with pytest.raises(SpecError, match="both expand to 'sample-a'"):
+        substitute_parameter_binding(
+            value,
+            dimension="sample",
+            binding=_BINDING,
+            path=Path("layout.yaml"),
+        )
