@@ -1,8 +1,16 @@
 """Report states expansion using recorded value/token bindings.
 
+Layout-owned titles and explicit-axis templates use strict placeholder
+syntax and scope validation. Component parameters use permissive exact
+substitution: recognized placeholders for the current dimension expand,
+while unknown dimensions, unsupported selectors, and other brace syntax
+remain unchanged.
+
+Replacement text is not scanned again within the same expansion round;
+later nested rounds may encounter it. Recursive mapping expansion rejects
+key collisions rather than overwriting data.
+
 Verification retains its separate bare-placeholder language.
-Only opening braces introduce placeholders; lone closing braces
-remain literal. Replacement text is not scanned again in this round.
 """
 
 import re

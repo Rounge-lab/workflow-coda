@@ -18,7 +18,7 @@ Identity
      - Shape and meaning
    * - ``schema_version``
      - yes
-     - The literal ``"0.3.0"``.
+     - The literal ``"0.5.0"``.
    * - ``title``
      - yes
      - Visible text displayed in the page header.
@@ -264,31 +264,65 @@ Use the owning dimension's name in place of ``sample``. Panel headings
 and read-time selections use original values, not tokens. States never
 sanitizes or recomputes a token.
 
-Expansion applies to placement titles, parameter mapping keys and
-string values at every nesting level, card titles, and both fields of
-nested explicit axis entries.
+Layout-owned templates
+......................
 
-Numbers, booleans, and null remain unchanged. Placement ids, policies,
-splits, dimension names, and kinds remain literal. Expanded mapping-key
-collisions are rejected at every level; expansion never overwrites data.
+Placement titles, card titles, and both fields of nested explicit-axis
+entries use strict placeholder validation. Placeholders must have valid
+syntax, use a supported selector, and name a dimension in the permitted
+scope.
 
-All tabs and panels are expanded before any component renders. Missing
-catalog dimensions, conflicting bindings, malformed or unbound
-placeholders, unknown selectors, and expanded-axis or mapping-key
-collisions therefore fail before the first component render.
-Plugin availability policies and render-dependent unavailable outcomes
-are handled separately.
+A states group's own title may reference enclosing states dimensions,
+but not its own binding. A root states title therefore cannot contain
+placeholders.
 
-Nested outer placeholders substitute before inner expansion. If a
-nested node reuses an outer dimension name, the outer expansion has
-already replaced that placeholder throughout the subtree.
+Only an opening ``{`` starts a strict placeholder; a lone ``}`` is
+literal. There is no escape for a literal opening brace in these
+layout-owned templates.
 
-A malformed placeholder or an unbound name raises an expansion error.
-Only an opening ``{`` starts a placeholder; a lone ``}`` is literal.
-There is no escape for a literal opening brace in templated strings.
+Component parameters
+....................
+
+Outside states, parameter mapping keys and values pass through
+unchanged. Inside states, exact occurrences of ``{dimension}``,
+``{dimension.token}``, and ``{dimension.value}`` are substituted for
+the dimension being expanded.
+
+Substitution applies recursively to mapping keys and string values,
+including those inside lists. Unknown dimensions, unsupported selectors,
+and arbitrary brace syntax remain unchanged for component
+interpretation. Numbers, booleans, and null remain unchanged.
+
+Substitution uses exact substring matching, not an additional escaping
+grammar. Ordinary parameter text ``{{sample}}`` becomes ``{sample-a}``
+when the sample token is ``sample-a``.
+
 Valid ``{{ variable }}`` expressions in string-valued
 ``core.markdown.text`` are opaque to states expansion; the markdown
-component resolves them instead.
+component resolves them instead. This protection applies only when
+the placement id is ``core.markdown`` and the original parameter key
+is ``text``. A key that expands into ``text`` does not gain protection
+during that round. Other parameters use ordinary permissive substitution.
+
+Expansion order and validation
+..............................
+
+Placement ids, policies, splits, dimension names, and kinds remain
+literal. Expanded mapping-key collisions are rejected at every nesting
+level; expansion never overwrites data.
+
+All tabs and panels are expanded before any component renders.
+Missing catalog dimensions, conflicting bindings, invalid expanded
+axes, strict title or axis-template errors, and expanded mapping-key
+collisions therefore fail before the first component render.
+Component parameter validation, plugin availability policies, and
+render-dependent unavailable outcomes are handled separately.
+
+Nested outer placeholders substitute before inner expansion.
+Replacement text is not scanned again within the same round, but later
+nested rounds may encounter it. If a nested node reuses an outer
+dimension name, recognized occurrences in the original parameter text
+have already received the outer binding.
 
 Each expanded placement follows the ordinary resolution and
 unavailable-data policies. Empty panels and states nodes collapse
@@ -308,9 +342,9 @@ YAML authoring and loading
 * YAML booleans are booleans: quote words such as ``"no"`` where a
   string is intended.
 * Unknown model keys are rejected.
-* An opening brace outside states is rejected in placement titles,
-  parameters, and card titles, except for valid markdown variables in
-  string-valued ``core.markdown.text``.
+* An opening brace outside states is rejected in placement and card
+  titles. Component parameters may contain arbitrary brace syntax and
+  pass through unchanged outside states.
 * Report identity strings and tab titles cannot be bound by states.
   Placement ids cannot contain placeholders.
 * Theme, logo, and favicon paths are resolution strings, not states

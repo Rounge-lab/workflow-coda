@@ -19,12 +19,13 @@ location inside it, the problem, and the fix.  Failure families:
   the value ``False``, not the word "no".  When a boolean lands in a
   text or policy field, the loader explains the quoting rule instead of
   showing pydantic's opaque "Input should be a valid string".
-* **Orphan placeholders**: a ``{`` in a string no ``type: states``
-  node can bind.  The states placeholder language substitutes only
-  inside a states subtree, so an orphaned brace is an authoring
-  mistake taught at load.  Valid ``{{ variable }}`` expressions in
-  ``core.markdown``'s ``text`` parameter belong to that component's
-  artifact-backed language, not to states.
+* **Orphan placeholders**: an opening ``{`` in a layout-owned title
+  outside a states binding scope is taught at load. Report identity
+  strings and tab titles can never be bound; placement and card titles
+  require an enclosing states node. States-group titles may reference
+  only enclosing dimensions, not the group's own binding. Component
+  parameters are not inspected for orphan braces: their syntax belongs
+  to the component.
 * **Schema version**: a layout written against an older layout
   schema (``0.1.0``, ``0.2.0``) fails with the migration spelled out —
   the file format is versioned, and old files are taught forward, not
@@ -195,12 +196,12 @@ def _validate_states_title(
 
 
 def _walk_orphan(node: LayoutNode, where: str, path: Path) -> None:
-    """Outside states: rendered strings and ids refuse orphan ``{``.
+    """Check layout-owned titles outside states and keep ids literal.
 
-    Valid variables in core.markdown's text belong to the component,
-    not states.  A states subtree switches to the scoped walk: there
-    the free strings are the template's own territory (the engine
-    teaches scope at build); only ids stay checked.
+    Component parameters are never inspected for orphan braces.
+    A states subtree switches to the scoped walk: placement and card
+    title templates are left for build-time validation, while states
+    titles are checked against their enclosing dimensions at load.
     """
     if isinstance(node, ComponentPlacement):
         _reject_id_brace(node, where, path)
@@ -261,18 +262,19 @@ def _walk_scoped(
 
 
 def _reject_orphan_placeholders(layout: ReportLayout, path: Path) -> None:
-    """Refuse a states placeholder where no states node can bind it.
+    """Reject opening braces in layout-owned strings without a binding.
 
-    Only ``{`` opens the states placeholder language, and it substitutes
-    exclusively inside a ``type: states`` subtree.  core.markdown's
-    valid double-brace variables in its text parameter are a separate,
-    component-owned language and are left untouched.  Two scopes:
-    strings above the walk (report identity, tab titles) can never
-    be bound and teach with the literal-text fix; composition strings
-    (placement titles and parameters, card titles) teach with the
-    states node named as the fix.  Declared file paths (theme, logo,
-    favicon) are resolution, not rendering: a brace-bearing path
-    fails its own not-found teaching at build.
+    Report identity strings and tab titles can never be bound and use
+    the literal-text teaching. Placement and card titles outside states
+    use the composition teaching. States-group titles are validated
+    against enclosing dimensions only.
+
+    Component parameters are excluded from this check, regardless of
+    component id or parameter shape. Their brace syntax passes through
+    the loader unchanged.
+
+    Declared theme, logo, and favicon paths are resolution strings, not
+    states templates; they undergo their separate asset-loading checks.
     """
     _reject_brace(layout.title, "the report's title", path, fix=_UNBINDABLE_FIX)
     if layout.subtitle is not None:

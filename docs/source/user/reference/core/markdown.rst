@@ -37,7 +37,7 @@ Placing it
 
 .. code-block:: yaml
 
-   schema_version: "0.2.0"
+   schema_version: "0.5.0"
    title: Run summary
    tabs:
      - title: Headlines
@@ -121,6 +121,37 @@ A variable the artifact does not carry teaches too: the prose
 promised a value the artifact does not hold.  And a stray ``{{``
 with no closing braces is not a variable at all — it renders as
 the characters it is.
+
+Combining variables with report states
+......................................
+
+Report states substitute layout bindings before the markdown component
+renders. In a string-valued ``core.markdown.text`` parameter, valid
+markdown variables remain opaque to every states expansion round:
+
+.. code-block:: yaml
+
+   - id: core.markdown
+     parameters:
+       artifact: "org.example.stats-{batch.token}"
+       text: |
+         Batch {batch.value}: **{{ depth }}**
+
+Here the builder substitutes the batch value and artifact-address token;
+the component later resolves ``{{ depth }}`` from that JSON artifact.
+
+Other brace syntax in parameter text passes through unless it contains
+an exact recognized placeholder for the layout dimension being
+expanded. JSON and CSS braces do not themselves cause states errors.
+A stray unclosed ``{{`` is still not a markdown variable and remains
+literal, subject to ordinary layout-binding substitution.
+
+Markdown-variable protection applies only to the original string-valued
+``text`` parameter of ``core.markdown``. Parameter keys and artifact
+addresses use ordinary permissive states substitution. Placement titles
+remain strict layout-owned templates.
+
+See :doc:`../schemas/layout` for the complete expansion contract.
 
 Values are text, never markup
 .............................

@@ -251,12 +251,22 @@ class ComponentPlacement(BaseModel):
     each carry their own heading.  Absent means inherit."""
 
     parameters: dict[str, JsonValue] = {}
-    """Outside states, values pass to the component's render call as
-    written. Inside states, the builder substitutes placeholders in
-    parameter keys and string leaves recursively. Bare placeholders
-    and '.token' select address tokens; '.value' selects original values.
-    Valid artifact variables in string-valued 'core.markdown.text'
-    remain opaque to that expansion."""
+    """Component-owned configuration, including its brace syntax.
+
+    Outside states, keys and values pass to the component's render call
+    as written. Inside states, the builder recursively substitutes exact
+    recognized placeholders in mapping keys and string leaves.
+    ``{dimension}`` and ``{dimension.token}`` select recorded address
+    tokens; ``{dimension.value}`` selects original values.
+
+    Unknown dimensions, unsupported selectors, and other brace syntax
+    remain unchanged for component interpretation. Expanded mapping keys
+    must remain unique at every nesting level.
+
+    Valid artifact variables remain opaque only in the original
+    string-valued ``text`` parameter of ``core.markdown``. A key that
+    expands into ``text`` does not gain that protection during the round.
+    """
 
     on_missing: MissingPolicy | None = None
     """Per-placement override of the layout-level ``on_missing``; not

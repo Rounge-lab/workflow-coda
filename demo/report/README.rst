@@ -27,6 +27,12 @@ Inspection checklist
 * Interact with each chart and resize the browser.
 * Change both state selectors and reload the selected URL.
 * Inspect markdown formatting and literal substituted data.
+* On the Prose tab, check that single-brace templates, JSON/CSS braces,
+  and an unclosed double brace remain literal outside states.
+* In the categorical States example, check that sample placeholders
+  expand and artifact-backed markdown values show 11 or 22. The unknown
+  batch dimension, unsupported sample selector, and JSON/CSS braces
+  should remain literal without unexpected failures.
 * Open and close notices with pointer and keyboard.
 * Check responsive layout, print preview, and behavior without JavaScript.
 * Inspect the diagnostics ledger for unexpected failures.
