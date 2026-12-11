@@ -52,6 +52,10 @@ Verify your output files with `workflow-coda verify`, describe them in a
 manifest, and select built-in or plugin components to present them. A layout
 declares how those components are arranged; `workflow-coda build` assembles
 the report, explicitly reporting provenance information.
+For workflows with independently verified stages, use
+`workflow-coda combine` to merge their manifests before building.
+Combination preserves recorded provenance, rebases artifact paths, and
+checks declared checksums without re-verifying artifact contents.
 
 ## Installation
 
@@ -102,8 +106,8 @@ Detailed documentation is hosted at
 
 ## Quick start
 
-1. **Verify files** with `workflow-coda verify` to check artifact contracts.
-2. **Write a manifest** describing the run's artifacts and their locations.
+1. **Produce a manifest** with `workflow-coda verify` to check artifact contracts and record their results.
+2. **Combine stage manifests**, if needed, with `workflow-coda combine`; all inputs must describe the same producer and run.
 3. **Choose components** for metrics, tables, charts, prose, or notices.
 4. **Declare a layout** arranging and configuring those components.
 5. **Build the report** with `workflow-coda build`.
