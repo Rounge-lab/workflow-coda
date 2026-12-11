@@ -2,14 +2,16 @@
 Command line interface
 ========================
 
-The ``workflow-coda`` command line interface is a thin edge over
-the library: it validates its own invocation, then hands everything
-to code that already knows how to fail with teaching messages.
-One command ships today — ``build`` — which runs the whole pipeline
-and writes one self-contained HTML page.  The stages behind it are
-the framework's own: :doc:`framework/api/manifest` loads and verifies the
-manifest, :doc:`framework/api/layout_loader` loads the layout,
-:doc:`framework/api/builder` composes the report document with the installed
+The ``workflow-coda`` command line interface validates its invocation
+and delegates semantic checks to the library. Three commands ship:
+``verify`` checks pipeline outputs and writes manifests; ``combine``
+merges stage manifests without re-verifying their contents; ``build``
+renders a manifest and layout as one self-contained HTML page.
+
+The build stages are the framework's own:
+:doc:`framework/api/manifest` loads and validates the manifest,
+:doc:`framework/api/layout_loader` loads the layout,
+:doc:`framework/api/builder` composes the report document with installed
 plugins, and :doc:`framework/api/render` renders the page.
 
 The fastest way to meet the command is the :doc:`"hello world" report
@@ -22,6 +24,7 @@ Usage
 
    workflow-coda build MANIFEST LAYOUT [-o OUTPUT]
    workflow-coda verify MANIFEST (FILE | --spec SPEC) [options]
+   workflow-coda combine MANIFEST INPUT [INPUT ...] [options]
    workflow-coda --version
 
 ``build`` — build a report from a manifest and a layout: load the
@@ -35,6 +38,12 @@ the manifest — created, or updated in place — carrying each
 artifact's verification record and SHA-256 checksum.  The manifest
 is the stable interface ``build`` reads; :doc:`schemas/index` documents
 it as written.
+
+``combine`` — combine stage manifests from one producer and run.
+Artifact declarations deduplicate after path rebasing; dimension
+catalogs merge in first-seen order. Complete artifacts are checked for
+existence and, when declared, checksum integrity. Their contents are
+never parsed or dispatched to verifiers.
 
 ``build`` arguments
 -------------------
@@ -141,6 +150,17 @@ usage error: exit ``1``, the modes named.
        in its verification record, no checksum — prints one
        warning line per failed artifact on stderr, and exits
        ``0``: the recording is the command's success.
+   * - ``--module-id``
+     - —
+     - Attribution for the flags-mode artifact or spec artifacts that
+       omit it. Explicit CLI and artifact declarations must agree.
+   * - ``--on-retained``
+     - omitted
+     - Spec mode only: ``keep`` preserves resident declarations and
+       dimension bindings not covered by the spec silently;
+       ``notice`` preserves them with a warning; ``fail`` aborts
+       before verification. Omission has the effective default
+       ``keep``; it is not deletion.
 
 Supplied producer names, versions, and run IDs must be non-empty
 strings. Invalid claims abort before artifact verification, under
@@ -167,6 +187,107 @@ The pipeline-side workflow — a spec beside the outputs, verify as
 the workflow's last rule, reruns and recorded failures — is walked
 in :doc:`../how-to/producing-manifests`.
 
+``combine`` arguments
+---------------------
+
+The destination comes first, followed by one or more input manifests::
+
+   workflow-coda combine manifest.json \
+       stages/qc/manifest.json stages/results/manifest.json \
+       --on-missing fail
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 14 62
+
+   * - Argument
+     - Default
+     - Meaning
+   * - ``MANIFEST``
+     - required
+     - Destination manifest; its name must end in ``.json``.
+       An existing destination is replaced, not merged into the inputs.
+   * - ``INPUT``
+     - one or more
+     - Stage manifests in merge order; each name must end in ``.json``.
+       Existence and readability are checked at runtime.
+   * - ``--on-missing``
+     - ``notice``
+     - Missing input manifests: ``fail`` aborts; ``notice`` warns and
+       omits; ``skip`` silently omits.
+   * - ``--on-missing-artifact``
+     - ``fail``
+     - Missing complete artifacts: ``fail`` aborts; ``skip`` warns
+       and omits their declarations.
+
+Extension checks are case-insensitive. A missing input manifest is
+not a parse-time usage error: it reaches the driver so
+``--on-missing`` can apply. Existing malformed or unreadable manifests
+are never suppressed by that policy. If no input manifests load,
+combination fails.
+
+Merge rules
+~~~~~~~~~~~
+
+All loaded inputs must have exactly equal producer names, versions,
+and run IDs. An absent run ID agrees only with another absent run ID;
+it is not a wildcard.
+
+Artifacts retain first-seen order. A repeated id or type is accepted
+only when the entire declaration is equal after path rebasing,
+including status, module attribution, checksum, and opaque verification
+record. Identical declarations appear once and are checked once.
+Conflicting declarations fail with their source manifests named;
+combination does not update or choose between them.
+
+Dimension names and bindings retain first-seen order. Identical
+value/token bindings appear once. Within a dimension, one value cannot
+have different tokens and different values cannot share a token.
+Values and tokens are not normalized or regenerated. Different
+dimensions may share tokens.
+
+Paths and artifact checks
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Each artifact path resolves against its source manifest's real
+directory, then is rebased relative to the destination's real
+directory. Every declared location must remain inside both roots.
+Write the destination at a common ancestor of the stage outputs.
+Combination does not copy artifact files.
+
+Symbolic links are resolved. A link escaping its source bundle fails,
+even if its target is inside the destination tree. Internal links are
+recorded using the resolved target location. Geometry checks apply to
+all declarations, including non-complete or missing artifacts, before
+missing-artifact omission.
+
+Complete artifacts must exist and satisfy the artifact store's file
+checks. When a checksum is declared, combination reads the bytes and
+checks it; without a checksum it does not read the contents.
+It never parses artifact content or dispatches verification plugins.
+
+Declarations marked ``partial``, ``failed``, or ``missing`` remain
+without artifact reads. Dimension membership remains independent of
+artifact availability, including when a complete declaration is omitted.
+
+Missing-artifact policies do not suppress checksum mismatches,
+directories, integrity failures, or read failures. Producer,
+declaration, and dimension conflicts also fail regardless of either
+missing policy.
+
+Writing
+~~~~~~~
+
+The destination must not alias an input manifest, including through a
+symbolic link or hard link. An empty retained artifact list is refused,
+even if dimension bindings remain.
+
+The manifest is written once, atomically, after all checks succeed.
+A failure leaves existing destination bytes unchanged. Input manifests
+are not modified. The library returns warnings only on success, so a
+failed invocation prints its error rather than any warnings accumulated
+before the failure.
+
 Exit codes
 ----------
 
@@ -183,6 +304,8 @@ Exit codes
        exits ``0``: the manifest records it, one warning per
        failure prints on stderr, and the recording is the
        command's success.
+       ``combine``: one summary line prints on stdout; warnings for
+       omitted inputs or artifacts print on stderr.
    * - ``1``
      - The framework — or the write destination — diagnosed a
        failure: a teaching message on stderr.  The correction
@@ -194,13 +317,16 @@ Exit codes
        flag, a criterion without ``KEY=VALUE`` shape, a producer
        or run mismatch, a manifest conflict, a format no verifier
        offers, a verification failure under ``--on-failure fail``.
+       ``combine`` also reaches it for input loading failures,
+       producer or merge conflicts, invalid path geometry, artifact
+       integrity failures, an empty result, or a destination alias.
    * - ``2``
-     - Usage error, per the POSIX/GNU convention: a wrong flag, a
-       missing argument, an input path that does not exist or
-       cannot be read, a ``verify`` MANIFEST whose name does not
-       end in ``.json``, an ``--on-failure`` value outside the
-       two.  The usage line prints on stderr, before the pipeline
-       starts.
+     - Usage error, per the POSIX/GNU convention: a wrong flag,
+       missing argument, extension mismatch, invalid policy choice,
+       or an input that fails a command's parse-time readability
+       check. The usage line prints on stderr. Combine inputs are
+       loaded at runtime, so their absence or unreadability is not
+       a parse-time usage error.
 
 Anything else — an uncaught exception — is a CLI bug, and fails
 loudly with a traceback.
@@ -227,11 +353,24 @@ on stdout, naming what happened::
 Under ``--on-failure write``, each recorded failure adds one
 warning line on stderr, carrying the teaching that failed it.
 
+``combine`` prints one summary on stdout after writing successfully::
+
+   combined 2 manifests into manifest.json — retained 8 artifacts, deduplicated 1, skipped 0 missing artifacts
+
+The manifest count includes loaded input occurrences, including repeated
+inputs, but excludes missing inputs omitted by policy. The deduplicated
+count measures repeated declarations removed before artifact checks.
+The skipped count measures unique complete declarations omitted because
+their artifacts were missing.
+
+``--on-missing notice`` and ``--on-missing-artifact skip`` add warnings
+on stderr. ``--on-missing skip`` omits missing manifests silently.
+
 The destination pre-flight
 --------------------------
 
-Each command's destination — ``build``'s page, ``verify``'s
-manifest — is checked before the pipeline runs, so an unwritable
+Each command's destination — ``build``'s page, ``verify`` and ``combine``'s
+manifests — is checked before the pipeline runs, so an unwritable
 destination costs a usage error's worth of nothing instead of a
 full pipeline's work: the same exit-1 failure, discovered early.
 Both the pre-flight's early warning and the write's own refusal
@@ -239,7 +378,9 @@ print one shape::
 
    could not write the report to 'report.html': <the reason>
 
-``verify``'s variant names the manifest's path in the same words.
+``verify`` and ``combine`` use the manifest variant::
+
+   could not write the manifest to 'manifest.json': <the reason>
 
 Version
 -------

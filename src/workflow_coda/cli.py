@@ -1,18 +1,16 @@
 """The workflow-coda command line interface.
 
-Two commands today: ``build`` runs the whole pipeline — the manifest's artifact store,
-the report builder with the installed plugins, the renderer — and writes one
-self-contained HTML page; ``verify`` turns real pipeline outputs into a verified report
-manifest, the stable interface build reads.  The CLI is a thin edge over the library: it
-validates its own invocation, then hands everything to code that already knows how to
-fail with teaching messages.
+``build`` renders a self-contained HTML report; ``verify`` turns pipeline
+outputs into verified manifests; ``combine`` merges stage manifests without
+re-verifying their contents. The CLI validates its own invocation and delegates
+semantic checks to the library.
 
 The boundary contract this module owns:
 
 * **Usage errors** are argparse's, per the POSIX/GNU convention:
-  wrong flags, missing arguments, an input path that does not exist
-  or cannot be read — the usage line on stderr, exit code ``2``,
-  before the pipeline starts.
+  wrong flags, missing arguments, extension mismatches, and unreadable
+  inputs where parse-time readability is required — stderr, exit ``2``.
+  Combine inputs are loaded at runtime so missing-input policies apply.
 * **Framework errors** — anything the framework diagnosed about the
   manifest, the layout, the theme, or rendering — print their
   teaching message on stderr and exit ``1``: the correction clock is
@@ -45,6 +43,7 @@ from .cli_toolkit import (
     check_readable_file,
     check_writable_destination,
 )
+from .combination import run_combine
 from .errors import WorkflowCodaError
 from .render import render_report
 from .verification import run_verify
@@ -136,9 +135,33 @@ def _verify_report(args: argparse.Namespace) -> int:
     return outcome.exit_code
 
 
+def _combine_report(args: argparse.Namespace) -> int:
+    """Combine existing manifests; print only a successful outcome.
+
+    Input loading and artifact checks belong to the driver. Destination
+    failures use the same pre-flight and write boundary as verify.
+    """
+    try:
+        check_writable_destination(args.manifest)
+    except OSError as error:
+        return _destination_refused(args.manifest, error, kind="manifest")
+    try:
+        outcome = run_combine(
+            manifest_paths=args.inputs,
+            manifest_path=args.manifest,
+            on_missing=args.on_missing,
+            on_missing_artifact=args.on_missing_artifact,
+        )
+    except OSError as error:
+        return _destination_refused(args.manifest, error, kind="manifest")
+    print(outcome.out, end="")
+    for warning in outcome.warnings:
+        print(warning, file=sys.stderr)
+    return outcome.exit_code
+
+
 def _build_parser() -> CliParser:
-    """The whole CLI — root command, one subcommand today — built
-    fresh per call, so tests drive :func:`main` with argument lists."""
+    """Build a fresh parser so tests can drive main with argument lists."""
     parser = CliParser(
         prog="workflow-coda",
         version=_version(),
@@ -294,6 +317,46 @@ def _build_parser() -> CliParser:
         ),
     )
     verify.set_defaults(func=_verify_report)
+
+    combine = subparsers.add_parser(
+        "combine",
+        help="Combine stage manifests without re-verifying contents.",
+        description=(
+            "Combine manifests from one producer and run. Rebase artifact "
+            "paths beneath the destination root, merge dimension catalogs, "
+            "and check complete artifacts for existence and declared "
+            "checksums. Artifact contents are never parsed or re-verified."
+        ),
+    )
+    combine.add_argument(
+        "manifest",
+        type=partial(check_output_file, extensions=(".json",)),
+        metavar="MANIFEST",
+        help="Path of the combined manifest to write (JSON).",
+    )
+    combine.add_argument(
+        "inputs",
+        nargs="+",
+        type=partial(check_output_file, extensions=(".json",)),
+        metavar="INPUT",
+        help=(
+            "Stage manifests to combine (JSON), in merge order. Missing "
+            "inputs are governed by --on-missing."
+        ),
+    )
+    combine.add_argument(
+        "--on-missing",
+        choices=("fail", "notice", "skip"),
+        default="notice",
+        help=("Missing input manifests: fail, warn and omit, or silently omit."),
+    )
+    combine.add_argument(
+        "--on-missing-artifact",
+        choices=("fail", "skip"),
+        default="fail",
+        help="Missing complete artifacts: fail, or warn and omit.",
+    )
+    combine.set_defaults(func=_combine_report)
     return parser
 
 

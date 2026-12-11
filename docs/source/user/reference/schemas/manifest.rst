@@ -194,6 +194,28 @@ The record is opaque to the framework. A hand-written declaration may
 omit it. See :doc:`verification-spec` for the input to spec-mode
 verification.
 
+Combination
+-----------
+
+``workflow-coda combine`` merges existing manifests describing the
+same producer and run. It preserves declaration fields and opaque
+verification records, changing artifact paths only to rebase them
+relative to the destination.
+
+Identical declarations deduplicate after rebasing; repeated ids or
+types with different declarations fail. Module attribution does not
+relax the manifest-wide uniqueness rules.
+
+Dimension catalogs merge as a first-seen ordered union of recorded
+value/token bindings. Conflicting bindings fail; values and tokens are
+not normalized or regenerated. Catalog entries remain independently of
+whether an artifact declaration is retained.
+
+Complete artifacts are checked for existence and declared checksum
+integrity, without parsing contents. Non-complete declarations remain
+without artifact reads. See :doc:`../cli` for policies and containment
+rules, and :doc:`../../how-to/producing-manifests` for workflow examples.
+
 Loading
 -------
 

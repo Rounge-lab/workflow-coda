@@ -48,6 +48,7 @@ and the manifest it wrote:
        "version": "1.4.0",
        "run_id": null
      },
+     "dimensions": {},
      "artifacts": [
        {
          "id": "sample_metrics",
@@ -365,11 +366,10 @@ running log of everything the pipeline ever produced. On update the producer
 flags are optional: omit them and the manifest keeps what it records, pass them
 and they must repeat exactly what it records. A mismatched ``--run-id`` is
 refused with both runs named, since a new run should produce a new manifest. The
-spec has no run id field, so a run id can only enter the manifest through flags
-mode.  To record one, make the first verification a flags-mode run with
-``--run-id``, then verify the remaining artifacts with the spec: spec mode
-checks the pipeline's name and version against the manifest, but it cannot see
-the run id, so it never quarrels with the recorded one.
+The spec has no run ID field, but ``--run-id`` is available in both
+flags and spec mode. Supply it when creating a manifest to record the
+run identity. On update, omission retains the recorded value; a supplied
+value must match, including when the resident run ID is absent.
 
 When verification fails
 -----------------------
@@ -416,11 +416,9 @@ policy decides how it shows in the report (a notice card, by default).
 Wiring it into the workflow
 ---------------------------
 
-``verify`` is designed to be the pipeline's last rule, when every output is in
-place. This way the run can produce a single manifest.  The manifest is atomic;
-it is replaced whole or not at all, so a killed run either leaves the previous
-manifest (or none), never a torn one (at worst a hidden ``.manifest.json.*.tmp``
-leftover, safe to delete).
+For a single verification stage, make ``verify`` the pipeline's last
+rule, when every output is in place. For independently verified stages,
+use a final ``combine`` rule as described below.
 
 The exit codes are designed for the workflow manager's ``if``:
 
@@ -448,6 +446,93 @@ An example Snakemake rule:
            "manifest.json",
        shell:
            "workflow-coda verify {output} --spec spec.yaml"
+
+Combining independent stage manifests
+-------------------------------------
+
+A workflow may verify outputs independently in several stages rather
+than having every stage update a shared manifest. Give each stage its
+own manifest, then combine them in a final rule.
+
+For example, keep this bundle structure:
+
+.. code-block:: text
+
+   run/
+     stages/
+       qc/
+         spec.yaml
+         manifest.json
+         outputs/
+       results/
+         spec.yaml
+         manifest.json
+         outputs/
+     layout.yaml
+
+Both specs declare the same producer name and version. Establish the
+same run ID when creating each stage manifest:
+
+.. code-block:: console
+
+   $ workflow-coda verify run/stages/qc/manifest.json \
+       --spec run/stages/qc/spec.yaml --run-id run-42
+   $ workflow-coda verify run/stages/results/manifest.json \
+       --spec run/stages/results/spec.yaml --run-id run-42
+   $ workflow-coda combine run/manifest.json \
+       run/stages/qc/manifest.json run/stages/results/manifest.json \
+       --on-missing fail
+   $ workflow-coda build run/manifest.json run/layout.yaml \
+       -o run/report.html
+
+Combination rebases artifact paths beneath ``run/`` without moving
+files. For example, ``outputs/metrics.json`` in the QC manifest becomes
+``stages/qc/outputs/metrics.json`` in the combined manifest.
+
+Choose a destination at a common ancestor of all declared artifact
+locations. Every location must also remain inside its own source
+manifest directory after symbolic-link resolution. These rules apply
+even to failed declarations and missing artifacts.
+
+Use ``--on-missing fail`` when every named stage must have produced a
+manifest. For deliberately optional stages, the default ``notice``
+warns and omits missing manifests; ``skip`` omits them silently.
+Malformed or unreadable existing manifests always fail.
+
+The separate ``--on-missing-artifact`` policy governs missing complete
+outputs. Its default is ``fail``; ``skip`` warns and removes those
+declarations. It does not suppress checksum or read failures.
+Declarations already marked ``partial``, ``failed``, or ``missing``
+remain, with their verification records unchanged.
+
+Combination is not another verification pass. It checks complete
+artifacts for existence and declared checksum integrity, but never
+parses their content. It merges recorded dimension bindings without
+recomputing tokens, and retains those bindings independently of
+artifact availability.
+
+Repeated declarations deduplicate only when every field agrees after
+path rebasing. Conflicting ids, types, or dimension bindings fail;
+there is no last-input-wins behavior. All producer fields must agree
+exactly, including the presence or absence of a run ID.
+
+An example final Snakemake rule:
+
+.. code-block:: python
+
+   rule combined_manifest:
+       input:
+           "run/stages/qc/manifest.json",
+           "run/stages/results/manifest.json",
+       output:
+           "run/manifest.json",
+       shell:
+           "workflow-coda combine {output:q} {input:q} --on-missing fail"
+
+The destination is replaced atomically after all checks succeed.
+Combination refuses an empty retained artifact list and never overwrites
+an input manifest. See :doc:`../reference/cli` for the full policy,
+path, and exit-code contracts.
 
 Handing over the manifest
 -------------------------
