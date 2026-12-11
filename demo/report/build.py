@@ -107,6 +107,21 @@ def main() -> None:
     inspection_writer.writerow(("sample_id", "depth", "group", "note"))
     inspection_writer.writerows(inspection_rows)
     write_text("table_inspection.tsv", inspection_buffer.getvalue())
+    wide_columns = (
+        "sample_id",
+        *(f"measurement_{i:02d}_long_unbroken_column_label" for i in range(1, 13)),
+    )
+    wide_buffer = io.StringIO(newline="")
+    wide_writer = csv.writer(wide_buffer, delimiter="\t", lineterminator="\n")
+    wide_writer.writerow(wide_columns)
+    wide_writer.writerows(
+        (
+            f"W{row:02d}",
+            *(str(row * 100 + column) for column in range(1, 13)),
+        )
+        for row in range(1, 13)
+    )
+    write_text("wide_table.tsv", wide_buffer.getvalue())
     write_text(
         "counts.tsv",
         "\tA\tB\nS1\t9\t100\nS2\t10\t3\nS3\t2\t45\n",

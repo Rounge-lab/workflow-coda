@@ -25,6 +25,16 @@ artifacts:
       columns: [sample_id, depth, group, note]
       min_rows: 12
 
+  - file: wide_table.tsv
+    id: wide_table
+    type: org.example.wide_table
+    format: core.tabular
+    schema_version: "1.0"
+    criteria:
+      sep: "\t"
+      header: true
+      min_rows: 12
+
   - file: counts.tsv
     id: counts
     type: org.example.counts

@@ -148,6 +148,17 @@
   overflow-wrap: anywhere;
 }
 
+.coda-table {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.coda-table__viewport {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .coda-js .coda-table__viewport--scrolling {
   overflow-y: auto;
 }

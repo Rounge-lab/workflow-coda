@@ -299,6 +299,47 @@ tabs:
             No row limit: all twelve filter-matching rows copy, independently
             of the browser page's scroll position.
 
+      - id: core.markdown
+        title: Horizontal scrolling inspection
+        parameters:
+          text: |
+            The next two tables deliberately have thirteen columns with
+            long, unbroken headers. Neither declares column widths.
+
+            - Both tables should have a horizontal scrollbar directly
+              beneath the table, not beneath the whole card.
+            - Scroll horizontally to the last measurement column.
+              The title, filter bar, copy button, and caption must remain
+              stationary.
+            - The unrestricted table should show all twelve rows without
+              a vertical scrollbar.
+            - The restricted table should also have a vertical scrollbar
+              within the same table viewport, with a sticky header.
+            - Filter the restricted table for `W02`: vertical scrolling
+              should disappear while horizontal scrolling remains.
+              Clear the filter to restore vertical scrolling.
+            - Resize the browser and switch away from this tab and back.
+              Neither table should widen the whole report.
+            - Copy should include all thirteen columns, including columns
+              currently outside the horizontal viewport.
+
+      - id: core.table
+        title: Wide table — horizontal scrolling only
+        parameters:
+          artifact: org.example.wide_table
+          caption: |
+            All twelve rows are shown. Horizontal scrolling should move
+            only the table, leaving this caption and the controls in place.
+
+      - id: core.table
+        title: Wide table — horizontal and vertical scrolling
+        parameters:
+          artifact: org.example.wide_table
+          max_visible_rows: 4
+          caption: |
+            Four-row viewport with both scroll directions. Filter for W02
+            to remove the vertical limit while retaining horizontal overflow.
+
       - type: card
         title: Width grammar edge cases
         layout: grid
