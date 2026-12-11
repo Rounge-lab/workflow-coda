@@ -9,6 +9,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from workflow_coda.manifest import load_manifest
+
 HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build"
 
@@ -154,11 +156,10 @@ def main() -> None:
     write_text("note.txt", "A UTF-8 artifact verified in flags mode.\n")
     (BUILD / "payload.bin").write_bytes(bytes((0, 1, 127, 255)))
 
-    # Create the manifest in flags mode. The spec has no run_id field,
-    # so the run identity is established here.
+    # Create the flags-stage manifest and establish its run identity.
     run(
         "verify",
-        "manifest.json",
+        "flags-manifest.json",
         "stats.json",
         "--id",
         "stats",
@@ -178,39 +179,56 @@ def main() -> None:
         "keys=depth,rate,verdict",
     )
 
-    # Exercise the other two framework verifiers through flags mode.
-    for filename, artifact_id, artifact_type, fmt in (
-        ("note.txt", "note", "org.example.note", "txt"),
-        ("payload.bin", "payload", "org.example.payload", "bytes"),
-    ):
-        run(
-            "verify",
-            "manifest.json",
-            filename,
-            "--id",
-            artifact_id,
-            "--type",
-            artifact_type,
-            "--format",
-            fmt,
-            "--schema-version",
-            "1.0",
-        )
-
     # The spec intentionally names one missing artifact. Its warning and
     # failed manifest declaration are part of the visual fixture.
+    # A separate stage manifest must record the same producer and run.
     run(
         "verify",
-        "manifest.json",
+        "spec-manifest.json",
         "--spec",
         "spec.yaml",
+        "--run-id",
+        "visual-demo",
         "--on-failure",
         "write",
     )
 
+    # Repeat the flags-stage input deliberately: identical declarations
+    # should deduplicate, not create duplicate report artifacts.
+    run(
+        "combine",
+        "manifest.json",
+        "flags-manifest.json",
+        "spec-manifest.json",
+        "flags-manifest.json",
+        "--on-missing",
+        "fail",
+    )
+
+    # Validate the actual CLI output before rendering. These manifests
+    # share a root, so rebasing should leave every declaration unchanged.
+    flags_manifest = load_manifest(BUILD / "flags-manifest.json")
+    spec_manifest = load_manifest(BUILD / "spec-manifest.json")
+    combined_manifest = load_manifest(BUILD / "manifest.json")
+    if (
+        combined_manifest.producer != flags_manifest.producer
+        or combined_manifest.producer != spec_manifest.producer
+        or combined_manifest.artifacts
+        != flags_manifest.artifacts + spec_manifest.artifacts
+        or combined_manifest.dimensions != spec_manifest.dimensions
+    ):
+        raise SystemExit(
+            "Demo combination did not preserve producer, ordered declarations, "
+            "verification records, or dimension catalogs."
+        )
+
     run("build", "manifest.json", "layout.yaml", "-o", "report.html")
     print(f"\nOpen: {(BUILD / 'report.html').as_uri()}")
-    print(f"Inspect verification records: {BUILD / 'manifest.json'}")
+    print(f"Inspect combined manifest: {BUILD / 'manifest.json'}")
+    print(
+        "Inspect stage manifests: "
+        f"{BUILD / 'flags-manifest.json'}, {BUILD / 'spec-manifest.json'}"
+    )
 
 
 if __name__ == "__main__":
