@@ -175,6 +175,31 @@
   outline-offset: 2px;
 }
 
+.coda-table__decorated {
+  position: relative;
+}
+
+.coda-table__decoration {
+  position: absolute;
+  pointer-events: none;
+  background: var(--coda-table-color);
+}
+
+.coda-table__decorated--bar .coda-table__decoration {
+  inset: 15% auto 15% 0;
+  width: calc(var(--coda-table-fraction) * 100%);
+  opacity: 0.2;
+}
+
+.coda-table__decorated--heatmap .coda-table__decoration {
+  inset: 0;
+  opacity: calc(var(--coda-table-fraction) * 0.25);
+}
+
+.coda-table__decorated .coda-table__value {
+  position: relative;
+}
+
 @media print {
   .coda-js .coda-table__controls {
     display: none !important;
@@ -196,5 +221,9 @@
 
   .coda-js .coda-table__viewport--scrolling thead {
     position: static !important;
+  }
+
+  .coda-table__decoration {
+    display: none !important;
   }
 }

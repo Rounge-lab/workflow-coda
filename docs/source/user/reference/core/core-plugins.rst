@@ -24,9 +24,9 @@ Identity
   truth.
 * **Loading:** the registry loads the plugin through its
   ``get_plugin()`` entry point.
-* **Components:** ``core.kpi``, ``core.table``, ``core.chart``,
-  ``core.markdown``, and ``core.notice`` today; the roster grows
-  with the framework.
+* **Components:** ``core.kpi``, ``core.table``,
+  ``core.decorated_table``, ``core.chart``, ``core.markdown``,
+  and ``core.notice``.
 * **Icons:** ``core`` ships the built-in icon set — ``core-``
   prefixed SVGs under its own ``assets/icons/``, declared through
   the plugin's ``icons_package`` field and served through the
@@ -79,6 +79,7 @@ Core components may declare page chrome through the component
 channel — the same contract third-party plugins use, so the
 framework's own roster proves it.  ``core.kpi`` self-hosts its
 card stylesheet and declares no script: a KPI is static content.
+
 ``core.table`` self-hosts a stylesheet *and* an enhancement
 script — the channel's first script consumer; the complete table
 ships in the HTML, script or no script.  Each contribution inlines
@@ -93,13 +94,24 @@ under ``core/assets/`` and is read at import: a storage detail the
 channel makes invisible to authors.  Being the framework's own
 plugin, ``core`` owns the bare ``coda-*`` class names; third-party
 plugins namespace theirs as ``coda-<plugin_id>-*``.
+
+``core.decorated_table`` declares the same table stylesheet and
+enhancement script under its own component banners. Its magnitude
+decoration is built into the complete HTML and follows the active theme
+through CSS custom properties. When both table components are present,
+each may contribute the shared assets; the script guards each table
+against repeated initialization.
+
 ``core.chart`` declares neither: its body is a Plotly figure
 through the framework's figure channel, and Plotly.js inlines
 exactly when the document contains a figure — a report without
 healthy chart placements carries none of it.
-``core.markdown`` self-hosts a stylesheet and declares no script,
-like the KPI — prose is static content — its rules scoped under
-the ``coda-prose`` wrapper.
+
+``core.markdown`` self-hosts a stylesheet scoped under ``coda-prose``
+and an enhancement script for fenced-code copying. Prose remains complete
+without scripting; copy controls are enhancements and disappear when
+printing.
+
 ``core.notice`` self-hosts the prose stylesheet concatenated with
 its own disclosure rules and declares no script either — the
 collapse is native ``<details>``/``<summary>`` — scoped under the

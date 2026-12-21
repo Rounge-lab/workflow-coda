@@ -19,6 +19,11 @@
     if (!table || !viewport || !table.tHead || !table.tBodies.length) {
       return;
     }
+    if (root.getAttribute("data-coda-table-enhanced") === "true") {
+      return;
+    }
+    root.setAttribute("data-coda-table-enhanced", "true");
+
     var tbody = table.tBodies[0];
     var filterInput = root.querySelector(".coda-table__filter");
     var copyButton = root.querySelector(".coda-table__copy");
@@ -38,6 +43,16 @@
 
     function cellText(row, index) {
       return row.cells[index].textContent.trim();
+    }
+
+    function rawCellText(cell) {
+      var raw = cell.getAttribute("data-raw");
+      return raw !== null ? raw : cell.textContent;
+    }
+
+    function missingCell(cell) {
+      return cell.getAttribute("data-missing") === "true" ||
+        cell.textContent.trim() === "";
     }
 
     function rowText(row) {
@@ -113,28 +128,55 @@
       var rows = original.slice(0);
       var numeric;
       var j;
+
       for (j = 0; j < headers.length; j += 1) {
         headers[j].removeAttribute("aria-sort");
       }
+
       if (index >= 0) {
         headers[index].setAttribute(
           "aria-sort", direction > 0 ? "ascending" : "descending"
         );
         numeric = headers[index].getAttribute("data-type") === "numeric";
+
         rows.sort(function (a, b) {
-          var av = cellText(a, index);
-          var bv = cellText(b, index);
+          var ac = a.cells[index];
+          var bc = b.cells[index];
+          var am = missingCell(ac);
+          var bm = missingCell(bc);
+          var ar;
+          var br;
+          var av;
+          var bv;
           var diff;
-          if (av === "" || bv === "") {
-            if (av === "" && bv === "") {
+
+          // Missing values stay last in either sort direction.
+          if (am || bm) {
+            if (am && bm) {
               return 0;
             }
-            return av === "" ? 1 : -1;
+            return am ? 1 : -1;
           }
-          diff = numeric ? Number(av) - Number(bv) : av.localeCompare(bv);
+
+          ar = ac.getAttribute("data-sort-rank");
+          br = bc.getAttribute("data-sort-rank");
+
+          if (numeric && ar !== null && br !== null) {
+            // Core calculates these ranks from original Decimal values.
+            diff = Number(ar) - Number(br);
+          } else {
+            // Compatibility with existing tables without rank metadata.
+            av = cellText(a, index);
+            bv = cellText(b, index);
+            diff = numeric ?
+              Number(av) - Number(bv) :
+              av.localeCompare(bv);
+          }
+
           return direction * diff;
         });
       }
+
       for (j = 0; j < rows.length; j += 1) {
         tbody.appendChild(rows[j]);
       }
@@ -259,7 +301,7 @@
           }
           cells = [];
           for (k = 0; k < row.cells.length; k += 1) {
-            cells.push(field(row.cells[k].textContent));
+            cells.push(field(rawCellText(row.cells[k])));
           }
           lines.push(cells.join("\t"));
           count += 1;

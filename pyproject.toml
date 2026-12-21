@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "workflow-coda"
-version = "0.5.2"
+version = "0.5.3"
 authors = [
     {name = "Sverre Branders", email = "sverrbra@uio.no"},
 ]
@@ -115,7 +115,12 @@ line-ending = "lf"
 [tool.mypy]
 python_version = "3.14"
 files = ["src", "tests"]
-exclude = ["^docs/"]
+exclude = [
+    '(^|/)docs/',
+    '(^|/)build/',
+    '(^|/)dist/',
+    '(^|/)\.pixi/',
+]
 mypy_path = "src"
 plugins = ["pydantic.mypy"]
 

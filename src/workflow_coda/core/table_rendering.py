@@ -1,0 +1,177 @@
+"""Public complete-table rendering for core and third-party components."""
+
+import html
+from dataclasses import dataclass, field
+
+from ..context import RenderContext
+from .table_decoration import TableDecoration
+from .table_decoration_rendering import decoration_styles
+from .table_markup import controls_bar, sort_icons_html
+from .table_parameters import TableValuePolicy
+from .table_values import (
+    TableValue,
+    column_type,
+    display_value,
+    infer_value,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class TableColumn:
+    """One displayed column."""
+
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
+class TablePolicy:
+    """Presentation policy independent of artifact reading."""
+
+    values: TableValuePolicy = field(default_factory=TableValuePolicy)
+    caption: str | None = None
+    max_visible_rows: int | None = None
+    copy_rows: str = "all"
+    decoration: TableDecoration | None = None
+
+
+def table_html(
+    context: RenderContext,
+    columns: tuple[TableColumn, ...],
+    rows: tuple[tuple[str, ...], ...],
+    *,
+    policy: TablePolicy | None = None,
+    column_group: str = "",
+    fixed_widths: bool = False,
+) -> str:
+    """Render complete source rows with optional display rounding.
+
+    Numeric sorting ranks are calculated using exact decimal values.
+    Copy metadata preserves source text, including whitespace.
+
+    ``column_group`` is trusted core-generated markup, not user HTML.
+    Core's artifact adapter owns width-ratio validation.
+    """
+    if policy is None:
+        policy = TablePolicy()
+
+    if not columns:
+        raise ValueError("table: at least one column is required")
+
+    if any(len(row) != len(columns) for row in rows):
+        raise ValueError("table: every row must match the column count")
+
+    limit = policy.max_visible_rows
+    if limit is not None and (
+        isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0
+    ):
+        raise ValueError("table: 'max_visible_rows' must be a positive integer or null")
+
+    if policy.copy_rows not in ("all", "visible"):
+        raise ValueError("table: 'copy_rows' must be 'all' or 'visible'")
+
+    tokens = policy.values.na_tokens
+    values = tuple(
+        tuple(infer_value(cell, na_tokens=tokens) for cell in row) for row in rows
+    )
+
+    column_values = tuple(
+        tuple(row[index] for row in values) for index in range(len(columns))
+    )
+    types = tuple(column_type(cells) for cells in column_values)
+
+    decoration = policy.decoration
+    styles = (
+        decoration_styles(
+            context,
+            tuple(column.label for column in columns),
+            types,
+            values,
+            decoration,
+        )
+        if decoration is not None
+        else {}
+    )
+
+    # Equal source numbers receive equal ranks. Numeric columns with
+    # missing values still get a rank for every non-missing value.
+    ranks = tuple(
+        {
+            number: rank
+            for rank, number in enumerate(
+                sorted({cell.number for cell in cells if cell.number is not None})
+            )
+        }
+        if types[index] == "numeric"
+        else {}
+        for index, cells in enumerate(column_values)
+    )
+
+    icons = sort_icons_html(context)
+    headers = "".join(
+        f'<th scope="col" data-key="{html.escape(column.label, quote=True)}"'
+        f' data-type="{types[index]}">'
+        f"{html.escape(column.label)}{icons}</th>"
+        for index, column in enumerate(columns)
+    )
+
+    def cell_html(
+        value: TableValue,
+        row_index: int,
+        column_index: int,
+    ) -> str:
+        attributes = f' data-raw="{html.escape(value.text, quote=True)}"'
+        if value.missing:
+            attributes += ' data-missing="true"'
+        elif types[column_index] == "numeric" and value.number is not None:
+            attributes += f' data-sort-rank="{ranks[column_index][value.number]}"'
+
+        decoration_html = ""
+        style = styles.get((row_index, column_index))
+        if style is not None and decoration is not None:
+            attributes += (
+                f' class="coda-table__decorated'
+                f' coda-table__decorated--{decoration.kind}"'
+                f' style="{html.escape(style, quote=True)}"'
+            )
+            decoration_html = (
+                '<span class="coda-table__decoration" aria-hidden="true"></span>'
+            )
+
+        text = display_value(value, policy.values.round_digits)
+        return (
+            f"<td{attributes}>"
+            f"{decoration_html}"
+            f'<span class="coda-table__value">{html.escape(text)}</span>'
+            "</td>"
+        )
+
+    body = "".join(
+        "<tr>"
+        + "".join(
+            cell_html(value, row_index, column_index)
+            for column_index, value in enumerate(row)
+        )
+        + "</tr>"
+        for row_index, row in enumerate(values)
+    )
+
+    caption = (
+        f'<p class="coda-table__caption">{html.escape(policy.caption)}</p>'
+        if policy.caption is not None
+        else ""
+    )
+    classes = "coda-table"
+    if fixed_widths:
+        classes += " coda-table--fixed-widths"
+
+    limit_attribute = f' data-max-visible-rows="{limit}"' if limit is not None else ""
+
+    return (
+        f'<div class="{classes}" data-copy-rows="{policy.copy_rows}"'
+        f"{limit_attribute}>"
+        f"{controls_bar(context)}"
+        '<div class="coda-table__viewport">'
+        f"<table>{column_group}<thead><tr>{headers}</tr></thead>"
+        f"<tbody>{body}</tbody></table>"
+        f"</div>{caption}</div>"
+    )
