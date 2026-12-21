@@ -24,6 +24,7 @@ every script and the seam cannot count this one's health alone.
 """
 
 from pathlib import Path
+from typing import cast
 
 import pytest
 from factories import (
@@ -48,6 +49,7 @@ from workflow_coda.core.table import render_table
 from workflow_coda.core.table_decoration import TableDecoration
 from workflow_coda.core.table_parameters import TableValuePolicy
 from workflow_coda.core.table_rendering import (
+    TableCellPresentation,
     TableColumn,
     TablePolicy,
     table_html,
@@ -1465,3 +1467,270 @@ def test_public_renderer_force_text_preserves_literal_missing_tokens(
     assert "data-missing" not in body
     assert "data-sort-rank" not in body
     assert table_rows(body) == [("NA",), ("",), ("   ",)]
+
+
+def test_public_cell_presentation_preserves_escaped_source(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    body = table_html(
+        context,
+        (TableColumn("Status", force_text=True),),
+        (("Pass <reported>&",),),
+        cell_presentations=(
+            TableCellPresentation(
+                row_index=0,
+                column_index=0,
+                icon_name="core-check",
+                color="success",
+            ),
+        ),
+    )
+
+    assert 'data-raw="Pass &lt;reported&gt;&amp;"' in body
+    assert "Pass &lt;reported&gt;&amp;</span>" in body
+    assert context.icons.load("core-check").markup in body
+    assert "--coda-table-presentation-color: var(--coda-success);" in body
+    assert 'class="coda-table__presentation-background"' in body
+    assert 'class="coda-table__presentation-icon"' in body
+    assert "<reported>" not in body
+    assert table_rows(body) == [("Pass <reported>&",)]
+
+
+def test_public_cell_presentation_preserves_numeric_ranks_and_rounding(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    body = table_html(
+        context,
+        (TableColumn("Depth"),),
+        (("10.14",), ("10.11",)),
+        policy=TablePolicy(
+            values=TableValuePolicy(round_digits=0),
+        ),
+        cell_presentations=(TableCellPresentation(0, 0, color="success"),),
+    )
+
+    assert 'data-raw="10.14" data-sort-rank="1"' in body
+    assert 'data-raw="10.11" data-sort-rank="0"' in body
+    assert table_rows(body) == [("10",), ("10",)]
+    assert body.count('class="coda-table__presentation-background"') == 1
+
+
+def test_public_cell_presentation_preserves_missing_metadata(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    body = table_html(
+        context,
+        (TableColumn("Depth"),),
+        (("10",), ("Unavailable",)),
+        policy=TablePolicy(
+            values=TableValuePolicy(
+                na_values=("Unavailable",),
+                keep_default_na=False,
+            ),
+        ),
+        cell_presentations=(TableCellPresentation(1, 0, color="warning"),),
+    )
+
+    assert 'data-key="Depth" data-type="numeric"' in body
+    assert 'data-raw="10" data-sort-rank="0"' in body
+    assert 'data-raw="Unavailable" data-missing="true"' in body
+    assert table_rows(body) == [("10",), ("Unavailable",)]
+
+
+def test_public_cell_presentation_composes_with_magnitude_decoration(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    body = table_html(
+        context,
+        (TableColumn("Depth"),),
+        (("10",),),
+        policy=TablePolicy(
+            decoration=TableDecoration(color="series-1"),
+        ),
+        cell_presentations=(
+            TableCellPresentation(
+                0,
+                0,
+                icon_name="core-check",
+                color="success",
+            ),
+        ),
+    )
+
+    assert (
+        'class="coda-table__decorated coda-table__decorated--bar coda-table__presented"'
+    ) in body
+    assert "--coda-table-fraction: 1;" in body
+    assert "--coda-table-color: var(--coda-series-1);" in body
+    assert "--coda-table-presentation-color: var(--coda-success);" in body
+    assert body.count('class="coda-table__decoration"') == 1
+    assert body.count('class="coda-table__presentation-background"') == 1
+    assert table_rows(body) == [("10",)]
+
+
+@pytest.mark.parametrize(
+    ("row_index", "column_index"),
+    [
+        (-1, 0),
+        (1, 0),
+        (True, 0),
+        (0.0, 0),
+        ("0", 0),
+        (0, -1),
+        (0, 1),
+        (0, True),
+        (0, 0.0),
+        (0, "0"),
+    ],
+)
+def test_public_cell_presentation_rejects_invalid_coordinates(
+    tmp_path: Path,
+    row_index: object,
+    column_index: object,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    with pytest.raises(ValueError, match="in-range integer"):
+        table_html(
+            context,
+            (TableColumn("Status"),),
+            (("Pass",),),
+            cell_presentations=(
+                TableCellPresentation(
+                    cast(int, row_index),
+                    cast(int, column_index),
+                ),
+            ),
+        )
+
+
+def test_public_cell_presentation_rejects_duplicates(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    with pytest.raises(ValueError, match="duplicate cell presentation"):
+        table_html(
+            context,
+            (TableColumn("Status"),),
+            (("Pass",),),
+            cell_presentations=(
+                TableCellPresentation(0, 0, color="success"),
+                TableCellPresentation(0, 0, color="warning"),
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    "presentation",
+    [
+        TableCellPresentation(0, 0, icon_name=""),
+        TableCellPresentation(0, 0, icon_name="   "),
+        TableCellPresentation(0, 0, color=""),
+        TableCellPresentation(0, 0, color="   "),
+        TableCellPresentation(0, 0, icon_name=cast(str, 1)),
+        TableCellPresentation(0, 0, color=cast(str, 1)),
+    ],
+)
+def test_public_cell_presentation_rejects_invalid_reference_shapes(
+    tmp_path: Path,
+    presentation: TableCellPresentation,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    with pytest.raises(ValueError, match="non-empty"):
+        table_html(
+            context,
+            (TableColumn("Status"),),
+            (("Pass",),),
+            cell_presentations=(presentation,),
+        )
+
+
+def test_public_cell_presentation_rejects_unknown_icon(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    with pytest.raises(ValueError, match="unknown icon"):
+        table_html(
+            context,
+            (TableColumn("Status"),),
+            (("Pass",),),
+            cell_presentations=(
+                TableCellPresentation(0, 0, icon_name="unknown-table-icon"),
+            ),
+        )
+
+
+def test_public_cell_presentation_rejects_unknown_color(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    with pytest.raises(ValueError, match="light theme"):
+        table_html(
+            context,
+            (TableColumn("Status"),),
+            (("Pass",),),
+            cell_presentations=(
+                TableCellPresentation(0, 0, color="unknown-table-color"),
+            ),
+        )
+
+
+def test_public_cell_presentation_is_opt_in(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+    columns = (TableColumn("Status", force_text=True),)
+    rows = (("Pass",),)
+
+    baseline = table_html(context, columns, rows)
+    empty_entry = table_html(
+        context,
+        columns,
+        rows,
+        cell_presentations=(TableCellPresentation(0, 0),),
+    )
+
+    assert empty_entry == baseline
+    assert "coda-table__presentation-" not in baseline
+    assert "coda-table__presented" not in baseline
+
+
+def test_public_cell_presentation_supports_icon_only(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    body = table_html(
+        context,
+        (TableColumn("Status"),),
+        (("Pass",),),
+        cell_presentations=(TableCellPresentation(0, 0, icon_name="core-check"),),
+    )
+
+    assert 'class="coda-table__presentation-icon"' in body
+    assert "coda-table__presentation-background" not in body
+    assert "--coda-table-presentation-color" not in body
+    assert table_rows(body) == [("Pass",)]
+
+
+def test_public_cell_presentation_print_hides_background_only() -> None:
+    css = read_core_asset("table.css")
+    screen, print_rules = css.split("@media print {", 1)
+
+    assert ".coda-table__presentation-icon" in screen
+    assert (
+        ".coda-table__presentation-background {\n    display: none !important;\n  }"
+    ) in print_rules
+    assert ".coda-table__presentation-icon" not in print_rules

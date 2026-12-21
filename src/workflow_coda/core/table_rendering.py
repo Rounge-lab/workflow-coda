@@ -2,8 +2,10 @@
 
 import html
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 from ..context import RenderContext
+from ..theme import color_css
 from .table_decoration import TableDecoration
 from .table_decoration_rendering import decoration_styles
 from .table_markup import controls_bar, sort_icons_html
@@ -29,6 +31,21 @@ class TableColumn:
 
 
 @dataclass(frozen=True, slots=True)
+class TableCellPresentation:
+    """Structured cell presentation without changing its source value.
+
+    Coordinates refer to complete source rows, before browser sorting or
+    filtering. Icons come from the context's sanitized icon library.
+    Colors are explicit theme references, not arbitrary CSS.
+    """
+
+    row_index: int
+    column_index: int
+    icon_name: str | None = None
+    color: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TablePolicy:
     """Presentation policy independent of artifact reading."""
 
@@ -39,6 +56,135 @@ class TablePolicy:
     decoration: TableDecoration | None = None
 
 
+def _cell_presentations(
+    context: RenderContext,
+    entries: tuple[TableCellPresentation, ...],
+    row_count: int,
+    column_count: int,
+) -> dict[tuple[int, int], tuple[str, str | None]]:
+    """Validate coordinates and resolve sanitized presentation assets."""
+    presentations: dict[tuple[int, int], tuple[str, str | None]] = {}
+    for presentation in entries:
+        row_index = presentation.row_index
+        column_index = presentation.column_index
+        for name, index, size in (
+            ("row_index", row_index, row_count),
+            ("column_index", column_index, column_count),
+        ):
+            if (
+                isinstance(index, bool)
+                or not isinstance(index, int)
+                or not 0 <= index < size
+            ):
+                raise ValueError(
+                    f"table: cell presentation {name} must be an "
+                    f"in-range integer, got {index!r}"
+                )
+
+        coordinate = (row_index, column_index)
+        if coordinate in presentations:
+            raise ValueError(f"table: duplicate cell presentation at {coordinate!r}")
+
+        icon = ""
+        if presentation.icon_name is not None:
+            if (
+                not isinstance(presentation.icon_name, str)
+                or not presentation.icon_name.strip()
+            ):
+                raise ValueError(
+                    "table: cell presentation icon_name must be a non-empty string"
+                )
+            icon = context.icons.load(presentation.icon_name).markup
+
+        color = None
+        if presentation.color is not None:
+            if (
+                not isinstance(presentation.color, str)
+                or not presentation.color.strip()
+            ):
+                raise ValueError(
+                    "table: cell presentation color must be a non-empty theme reference"
+                )
+            color = color_css(
+                context.theme,
+                "table cell presentation",
+                presentation.color,
+            )
+
+        presentations[coordinate] = (icon, color)
+
+    return presentations
+
+
+def _cell_html(
+    value: TableValue,
+    *,
+    column_type: str,
+    ranks: dict[Decimal, int],
+    round_digits: int | None,
+    decoration_kind: str | None,
+    decoration_style: str | None,
+    presentation: tuple[str, str | None] | None,
+) -> str:
+    """Render source metadata, independent overlays, and escaped text."""
+    attributes = f' data-raw="{html.escape(value.text, quote=True)}"'
+    if value.missing:
+        attributes += ' data-missing="true"'
+    elif column_type == "numeric" and value.number is not None:
+        attributes += f' data-sort-rank="{ranks[value.number]}"'
+
+    classes: list[str] = []
+    css: list[str] = []
+    decoration_html = ""
+
+    style = decoration_style
+    if style is not None and decoration_kind is not None:
+        classes.extend(
+            (
+                "coda-table__decorated",
+                f"coda-table__decorated--{decoration_kind}",
+            )
+        )
+        css.append(style)
+        decoration_html = (
+            '<span class="coda-table__decoration" aria-hidden="true"></span>'
+        )
+
+    presentation_html = ""
+    icon_html = ""
+    if presentation is not None:
+        icon, color = presentation
+        if icon or color is not None:
+            classes.append("coda-table__presented")
+
+        if color is not None:
+            css.append(f"--coda-table-presentation-color: {color};")
+            presentation_html = (
+                '<span class="coda-table__presentation-background" '
+                'aria-hidden="true"></span>'
+            )
+
+        if icon:
+            icon_html = (
+                '<span class="coda-table__presentation-icon" '
+                f'aria-hidden="true">{icon}</span>'
+            )
+
+    if classes:
+        attributes += f' class="{" ".join(classes)}"'
+    if css:
+        attributes += f' style="{html.escape(" ".join(css), quote=True)}"'
+
+    text = display_value(value, round_digits)
+    return (
+        f"<td{attributes}>"
+        f"{decoration_html}{presentation_html}"
+        f'<span class="coda-table__value">'
+        f"{icon_html}{html.escape(text)}</span>"
+        "</td>"
+    )
+
+
 def table_html(
     context: RenderContext,
     columns: tuple[TableColumn, ...],
@@ -47,6 +193,7 @@ def table_html(
     policy: TablePolicy | None = None,
     column_group: str = "",
     fixed_widths: bool = False,
+    cell_presentations: tuple[TableCellPresentation, ...] = (),
 ) -> str:
     """Render complete source rows with optional display rounding.
 
@@ -73,6 +220,13 @@ def table_html(
 
     if policy.copy_rows not in ("all", "visible"):
         raise ValueError("table: 'copy_rows' must be 'all' or 'visible'")
+
+    presentations = _cell_presentations(
+        context,
+        cell_presentations,
+        len(rows),
+        len(columns),
+    )
 
     tokens = policy.values.na_tokens
     values = tuple(
@@ -129,41 +283,18 @@ def table_html(
         for index, column in enumerate(columns)
     )
 
-    def cell_html(
-        value: TableValue,
-        row_index: int,
-        column_index: int,
-    ) -> str:
-        attributes = f' data-raw="{html.escape(value.text, quote=True)}"'
-        if value.missing:
-            attributes += ' data-missing="true"'
-        elif types[column_index] == "numeric" and value.number is not None:
-            attributes += f' data-sort-rank="{ranks[column_index][value.number]}"'
-
-        decoration_html = ""
-        style = styles.get((row_index, column_index))
-        if style is not None and decoration is not None:
-            attributes += (
-                f' class="coda-table__decorated'
-                f' coda-table__decorated--{decoration.kind}"'
-                f' style="{html.escape(style, quote=True)}"'
-            )
-            decoration_html = (
-                '<span class="coda-table__decoration" aria-hidden="true"></span>'
-            )
-
-        text = display_value(value, policy.values.round_digits)
-        return (
-            f"<td{attributes}>"
-            f"{decoration_html}"
-            f'<span class="coda-table__value">{html.escape(text)}</span>'
-            "</td>"
-        )
-
     body = "".join(
         "<tr>"
         + "".join(
-            cell_html(value, row_index, column_index)
+            _cell_html(
+                value,
+                column_type=types[column_index],
+                ranks=ranks[column_index],
+                round_digits=policy.values.round_digits,
+                decoration_kind=decoration.kind if decoration is not None else None,
+                decoration_style=styles.get((row_index, column_index)),
+                presentation=presentations.get((row_index, column_index)),
+            )
             for column_index, value in enumerate(row)
         )
         + "</tr>"

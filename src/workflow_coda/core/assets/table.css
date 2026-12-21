@@ -200,6 +200,29 @@
   position: relative;
 }
 
+.coda-table__presented {
+  position: relative;
+}
+
+.coda-table__presentation-background {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--coda-table-presentation-color);
+  opacity: 0.14;
+}
+
+.coda-table__presented .coda-table__value {
+  position: relative;
+}
+
+.coda-table__presentation-icon {
+  display: inline-flex;
+  margin-right: 0.4rem;
+  vertical-align: middle;
+  color: var(--coda-table-presentation-color, currentColor);
+}
+
 @media print {
   .coda-js .coda-table__controls {
     display: none !important;
@@ -224,6 +247,10 @@
   }
 
   .coda-table__decoration {
+    display: none !important;
+  }
+
+  .coda-table__presentation-background {
     display: none !important;
   }
 }
