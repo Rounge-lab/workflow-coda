@@ -45,6 +45,13 @@ from workflow_coda.context import RenderContext
 from workflow_coda.core.assets import read_core_asset
 from workflow_coda.core.decorated_table import render_decorated_table
 from workflow_coda.core.table import render_table
+from workflow_coda.core.table_decoration import TableDecoration
+from workflow_coda.core.table_parameters import TableValuePolicy
+from workflow_coda.core.table_rendering import (
+    TableColumn,
+    TablePolicy,
+    table_html,
+)
 from workflow_coda.errors import ArtifactReadError
 from workflow_coda.icons import IconLibrary, IconSource
 from workflow_coda.theme import DEFAULT_THEME_PAIR
@@ -1386,3 +1393,75 @@ def test_decorated_table_missing_cells_have_no_overlay(
 
     assert body.count('class="coda-table__decoration"') == 1
     assert 'data-raw="" data-missing="true"' in body
+
+
+def test_public_renderer_force_text_preserves_identifiers(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    body = table_html(
+        context,
+        (
+            TableColumn("Assembly", force_text=True),
+            TableColumn("Depth"),
+        ),
+        (
+            ("1.20", "10.14"),
+            ("NA", "10.11"),
+        ),
+        policy=TablePolicy(
+            values=TableValuePolicy(round_digits=0),
+            decoration=TableDecoration(),
+        ),
+    )
+
+    assert 'data-key="Assembly" data-type="text"' in body
+    assert (
+        '<td data-raw="1.20"><span class="coda-table__value">1.20</span></td>'
+    ) in body
+    assert ('<td data-raw="NA"><span class="coda-table__value">NA</span></td>') in body
+
+    assert 'data-key="Depth" data-type="numeric"' in body
+    assert 'data-raw="10.14" data-sort-rank="1"' in body
+    assert 'data-raw="10.11" data-sort-rank="0"' in body
+    assert body.count('<span class="coda-table__value">10</span>') == 2
+
+    # Only Depth receives magnitude decoration.
+    assert body.count('class="coda-table__decoration"') == 2
+
+
+def test_public_renderer_rejects_decoration_of_forced_text(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    with pytest.raises(ValueError, match="not a numeric column"):
+        table_html(
+            context,
+            (TableColumn("Assembly", force_text=True),),
+            (("1.20",),),
+            policy=TablePolicy(
+                decoration=TableDecoration(columns=("Assembly",)),
+            ),
+        )
+
+
+def test_public_renderer_force_text_preserves_literal_missing_tokens(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+
+    body = table_html(
+        context,
+        (TableColumn("Literal", force_text=True),),
+        (("NA",), ("",), ("   ",)),
+        policy=TablePolicy(
+            values=TableValuePolicy(round_digits=2),
+        ),
+    )
+
+    assert 'data-key="Literal" data-type="text"' in body
+    assert "data-missing" not in body
+    assert "data-sort-rank" not in body
+    assert table_rows(body) == [("NA",), ("",), ("   ",)]

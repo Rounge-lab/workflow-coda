@@ -18,9 +18,14 @@ from .table_values import (
 
 @dataclass(frozen=True, slots=True)
 class TableColumn:
-    """One displayed column."""
+    """One displayed column.
+
+    ``force_text`` preserves numeric-looking identifiers and literal
+    metadata as text, excluding them from rounding and decoration.
+    """
 
     label: str
+    force_text: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +76,17 @@ def table_html(
 
     tokens = policy.values.na_tokens
     values = tuple(
-        tuple(infer_value(cell, na_tokens=tokens) for cell in row) for row in rows
+        tuple(
+            TableValue(
+                text=cell,
+                number=None,
+                missing=False,
+            )
+            if columns[index].force_text
+            else infer_value(cell, na_tokens=tokens)
+            for index, cell in enumerate(row)
+        )
+        for row in rows
     )
 
     column_values = tuple(
