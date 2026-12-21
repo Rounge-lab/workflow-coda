@@ -179,17 +179,11 @@ def _escape_code(raw: str) -> str:
     return html.escape(raw, quote=False)
 
 
-def _resolve(name: str, values: dict[str, JsonValue], label: str) -> str:
-    """One variable's value, as raw text — the walk escapes it per context (text or
-    code), the same treatment author text gets.
-
-    Scalars render — strings verbatim, numbers as written, booleans
-    as their JSON literals; structure teaches, naming the variable
-    and its kind; a path the artifact does not carry teaches too:
-    the prose promised a value the artifact does not hold.
-    """
+def _resolve_value(name: str, values: dict[str, JsonValue], label: str) -> JsonValue:
+    """Look up a variable without deciding how it renders."""
     node: JsonValue = values
     walked: list[str] = []
+
     for segment in name.split("."):
         if not isinstance(node, dict) or segment not in node:
             where = ".".join(walked) or "the top level"
@@ -200,10 +194,17 @@ def _resolve(name: str, values: dict[str, JsonValue], label: str) -> str:
             )
         walked.append(segment)
         node = node[segment]
+
+    return node
+
+
+def _scalar_text(node: JsonValue, name: str) -> str:
+    """Render scalar JSON values; reject unsupported structures."""
     if isinstance(node, bool):
         return "true" if node else "false"
     if isinstance(node, (str, int, float)):
         return node if isinstance(node, str) else str(node)
+
     kind = (
         "null"
         if node is None
@@ -211,8 +212,61 @@ def _resolve(name: str, values: dict[str, JsonValue], label: str) -> str:
     )
     raise ValueError(
         f"core.markdown: variable {name!r} resolved to {kind} — only "
-        f"strings, numbers, and booleans render in prose"
+        f"strings, numbers, and booleans render inline; lists must "
+        f"occupy their own paragraph and contain only scalar items"
     )
+
+
+def _resolve(name: str, values: dict[str, JsonValue], label: str) -> str:
+    """Resolve a variable used in text, inline code, or a fence."""
+    return _scalar_text(_resolve_value(name, values, label), name)
+
+
+def _standalone_list(
+    tokens: Sequence[Token],
+    index: int,
+    values: dict[str, JsonValue],
+    label: str,
+) -> str | None:
+    """Render a list-valued variable occupying an entire paragraph.
+
+    None means this is not a list placeholder. An empty list renders
+    nothing, rather than emitting an empty list container.
+    """
+    if index + 2 >= len(tokens):
+        return None
+
+    opening, inline, closing = tokens[index : index + 3]
+    if (
+        opening.type != "paragraph_open"
+        or inline.type != "inline"
+        or closing.type != "paragraph_close"
+    ):
+        return None
+
+    children = inline.children or ()
+    if len(children) != 1 or children[0].type != "text":
+        return None
+
+    match = _VARIABLE.fullmatch(children[0].content.strip())
+    if match is None:
+        return None
+
+    name = match.group(1)
+    node = _resolve_value(name, values, label)
+    if not isinstance(node, list):
+        return None
+
+    if not node:
+        return ""
+
+    items = [
+        "<li>"
+        + html.escape(_scalar_text(item, f"{name}[{index}]"), quote=False)
+        + "</li>"
+        for index, item in enumerate(node)
+    ]
+    return "<ul>" + "".join(items) + "</ul>"
 
 
 def _substitute(raw: str, values: dict[str, JsonValue], label: str) -> str:
@@ -308,7 +362,19 @@ def _walk_block(
 ) -> str:
     """Render a block token stream: the subset's block vocabulary."""
     out: list[str] = []
-    for token in tokens:
+    skip_until = 0
+
+    for index, token in enumerate(tokens):
+        if index < skip_until:
+            continue
+
+        if token.type == "paragraph_open":
+            rendered_list = _standalone_list(tokens, index, values, label)
+            if rendered_list is not None:
+                out.append(rendered_list)
+                skip_until = index + 3
+                continue
+
         kind = token.type
         if kind == "inline":
             out.append(_walk_inline(token.children or (), values, label))

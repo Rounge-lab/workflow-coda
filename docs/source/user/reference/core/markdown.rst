@@ -114,9 +114,48 @@ A variable is ``{{ name }}`` or ``{{name}}`` — a name, optionally
 dotted, resolving against the artifact's top-level JSON object.
 Scalars render: strings verbatim (the producer's own formatting is
 data), numbers as written, booleans as their JSON literals.
-Structure teaches: a variable resolving to null, a list, or an
-object is an authoring mistake — the artifact's shape does not fit
-the sentence — and the teaching names the variable and its kind.
+
+A list-valued variable renders as an unordered HTML list when it
+occupies an entire paragraph on its own.  Each item must be a
+string, number, or boolean; items render as literal text, never
+as markdown or HTML.  An empty list renders no block.
+
+For example, this artifact:
+
+.. code-block:: json
+
+   {
+     "findings": [
+       "Revenue increased",
+       "Costs decreased",
+       "Retention improved"
+     ]
+   }
+
+can back this prose:
+
+.. code-block:: markdown
+
+   ## Findings
+
+   {{ findings }}
+
+The component renders the findings as ``ul`` and ``li`` elements.
+Dotted paths work the same way: ``{{ results.findings }}`` can
+render a list stored under a nested object.
+
+The placeholder must be the paragraph's only content, without
+emphasis or code delimiters.  ``Findings: {{ findings }}``,
+``**{{ findings }}``, and list-valued variables in headings,
+inline code, or fenced code blocks teach rather than render.
+Artifact lists render as unordered lists; author-written markdown
+lists still support ordered and nested structures.
+
+Null and object values teach.  List items that are null, objects,
+or nested lists teach too: artifact-backed lists accept scalar
+items only.  The teaching names the variable or item and its
+kind.
+
 A variable the artifact does not carry teaches too: the prose
 promised a value the artifact does not hold.  And a stray ``{{``
 with no closing braces is not a variable at all — it renders as
@@ -160,9 +199,15 @@ The template parses first; values substitute inside the parsed
 content afterwards, escaping per context.  A value carrying
 ``*stars*`` or ``<tags>`` therefore renders as the characters it
 is — data cannot inject presentation, because no re-parse ever
-happens.  The same law carries into code: variables substitute
-inside code spans and fenced blocks as readily as in text, and
-land there as literal characters.
+happens.  Scalar variables also substitute inside code spans and
+fenced blocks, where they land as literal characters.
+
+Standalone list variables follow the same boundary: the component
+generates the fixed ``ul`` and ``li`` markup, while each artifact
+item is fully HTML-escaped text.  Markdown syntax, HTML tags,
+entity-like strings such as ``&copy;``, and variable-like strings
+such as ``{{ other }}`` inside an item remain literal characters.
+Items are neither parsed as markdown nor substituted again.
 
 The prose subset
 ................
@@ -176,8 +221,11 @@ What is prose renders:
 * **strong and emphasis** — ``**bold`` and ``*italic*``.
 * **code** — inline code spans and fenced blocks; content
   renders as literal characters, escaped.
-* **lists** — ordered and unordered, nested; tight and loose
-  lists render per CommonMark's own distinction.
+* **lists** — author-written ordered and unordered lists,
+  nested; tight and loose lists render per CommonMark's own
+  distinction.  A standalone artifact variable resolving to a
+  flat list of scalars renders as an unordered list, as described
+  under `The template language`_.
 * **definition lists** — a term line, a ``: description`` line
   under it — the reference-prose construct (a column guide, a
   glossary).  Terms are inline content: code spans mark
@@ -228,12 +276,13 @@ reader sees.
      - Shown as
    * - The layout is wrong: a missing or blank ``text``, an
        unknown key (with a suggestion), a placement key nested in
-       ``parameters:``, variables with no ``artifact`` declared, a
-       variable resolving to structure, a variable the artifact
-       does not carry, an out-of-subset construct (a table, a
-       link, an image, raw HTML, a ``#`` heading), variables
-       against an artifact whose payload is not an object, or a
-       non-``json`` artifact
+       ``parameters:``, variables with no ``artifact`` declared,
+       a variable resolving to null or an object, a list variable
+       used outside a standalone paragraph, a list containing
+       non-scalar items, a variable the artifact does not carry,
+       an out-of-subset construct (a table, a link, an image, raw
+       HTML, a ``#`` heading), variables against an artifact whose
+       payload is not an object, or a non-``json`` artifact
      - ``ValueError``
      - a plugin failure, collected and shown in place
    * - The run is partial: the artifact is undeclared, declared
@@ -253,7 +302,11 @@ first-placement order, exactly when at least one prose placement
 renders ``ok`` — landing after the framework stylesheet under the
 ``/* core.markdown */`` banner — and a report without healthy
 prose placements carries no prose styles at all.  The component
-declares no script: prose is static content.
+also ships a script that enhances fenced code blocks with copy
+controls.  Prose and code remain complete without scripting;
+copy controls appear only after their handlers are installed.
+Each fenced block has its own control, and copying preserves the
+rendered code's whitespace, including its trailing newline.
 
 Honest boundaries
 -----------------
@@ -270,11 +323,18 @@ Honest boundaries
   characters it is — exactly like a stray ``{{``.  The fence is
   the walk's allowlist over the parser's tokens; the in-set list
   above is the vocabulary.
+* Artifact-backed lists generate presentation only at the
+  standalone-paragraph boundary.  Their items are fully escaped
+  literal text, including ampersands: an item containing
+  ``&copy;`` displays those characters, not a copyright symbol.
+  Empty lists produce no block, and nested or structured items
+  teach rather than being flattened or serialized.
 
 Example
 -------
 
-A manifest declaration and a layout placement, together:
+A manifest declaration, its JSON payload, and a layout placement,
+together:
 
 .. code-block:: json
 
@@ -286,6 +346,21 @@ A manifest declaration and a layout placement, together:
      "format": "json",
      "status": "complete"
    }
+
+The pipeline writes ``stats.json``:
+
+.. code-block:: json
+
+   {
+     "n_samples": 3,
+     "run_id": "run-42",
+     "filtering_steps": [
+       "host reads removed first",
+       "low-complexity reads dropped"
+     ]
+   }
+
+The layout draws scalar values and a list from that artifact:
 
 .. code-block:: yaml
 
@@ -299,5 +374,9 @@ A manifest declaration and a layout placement, together:
          We analyzed **{{ n_samples }}** samples during run
          `{{ run_id }}`.
 
-         - host reads removed first
-         - low-complexity reads dropped
+         {{ filtering_steps }}
+
+The heading renders as ``h3``, the sample count as strong text,
+the run identifier as inline code, and the filtering steps as an
+unordered list.  The blank lines around ``{{ filtering_steps }}``
+make it a standalone paragraph.

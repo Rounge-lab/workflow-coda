@@ -224,7 +224,6 @@ def test_values_escape_once_in_code_contexts(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("stats", "name", "kind"),
     [
-        ('{"samples": ["S1", "S2"]}', "samples", "a list"),
         ('{"nested": {"a": 1}}', "nested", "an object"),
         ('{"nothing": null}', "nothing", "null"),
     ],
@@ -232,9 +231,7 @@ def test_values_escape_once_in_code_contexts(tmp_path: Path) -> None:
 def test_non_scalar_variables_teach(
     tmp_path: Path, stats: str, name: str, kind: str
 ) -> None:
-    # Prose renders scalars; a variable resolving to structured
-    # data is an authoring mistake — the artifact's shape does not
-    # fit the sentence — and teaches, naming variable and kind.
+    # Objects and null still cannot render as prose.
     with pytest.raises(ValueError, match=f"{name!r} resolved to {kind}"):
         _render(
             _store(tmp_path, stats),
@@ -621,3 +618,142 @@ def test_missing_artifact_with_fence_does_not_load_icons(
         },
     )
     assert outcome.status is ComponentStatus.UNAVAILABLE
+
+
+# ---------------------------------------------------------------------------
+# Artifact lists: standalone paragraphs render scalar items as text
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("placeholder", ["{{ samples }}", "{{samples}}"])
+def test_standalone_list_variables_render(tmp_path: Path, placeholder: str) -> None:
+    outcome = _render(
+        _store(tmp_path, '{"samples": ["S1", "S2"]}'),
+        {
+            "artifact": "org.example.stats",
+            "text": f"## Samples\n\n{placeholder}\n\nDone.",
+        },
+    )
+    assert outcome.status is ComponentStatus.OK
+    assert outcome.html == (
+        '<div class="coda-prose">'
+        "<h3>Samples</h3>"
+        "<ul><li>S1</li><li>S2</li></ul>"
+        "<p>Done.</p>"
+        "</div>"
+    )
+
+
+def test_list_variables_resolve_dotted_paths(tmp_path: Path) -> None:
+    outcome = _render(
+        _store(tmp_path, '{"results": {"samples": ["S1", "S2"]}}'),
+        {
+            "artifact": "org.example.stats",
+            "text": "{{ results.samples }}",
+        },
+    )
+    assert outcome.html == (
+        '<div class="coda-prose"><ul><li>S1</li><li>S2</li></ul></div>'
+    )
+
+
+def test_list_items_render_scalar_json_values(tmp_path: Path) -> None:
+    outcome = _render(
+        _store(tmp_path, '{"items": ["sample", 3, 12.5, true, false]}'),
+        {"artifact": "org.example.stats", "text": "{{ items }}"},
+    )
+    assert outcome.html == (
+        '<div class="coda-prose">'
+        "<ul>"
+        "<li>sample</li><li>3</li><li>12.5</li>"
+        "<li>true</li><li>false</li>"
+        "</ul>"
+        "</div>"
+    )
+
+
+def test_list_items_are_text_never_markup(tmp_path: Path) -> None:
+    stats = json.dumps(
+        {
+            "items": [
+                "*not emphasis*",
+                "**not strong**",
+                "`not code`",
+                "[not a link](https://example.com)",
+                "<script>alert(1)</script>",
+                "a & b &copy;",
+                "{{ missing }}",
+            ]
+        }
+    )
+    outcome = _render(
+        _store(tmp_path, stats),
+        {"artifact": "org.example.stats", "text": "{{ items }}"},
+    )
+    assert outcome.status is ComponentStatus.OK
+    assert outcome.html == (
+        '<div class="coda-prose">'
+        "<ul>"
+        "<li>*not emphasis*</li>"
+        "<li>**not strong**</li>"
+        "<li>`not code`</li>"
+        "<li>[not a link](https://example.com)</li>"
+        "<li>&lt;script&gt;alert(1)&lt;/script&gt;</li>"
+        "<li>a &amp; b &amp;copy;</li>"
+        "<li>{{ missing }}</li>"
+        "</ul>"
+        "</div>"
+    )
+
+
+def test_empty_list_variables_render_no_block(tmp_path: Path) -> None:
+    outcome = _render(
+        _store(tmp_path, '{"items": []}'),
+        {
+            "artifact": "org.example.stats",
+            "text": "Before.\n\n{{ items }}\n\nAfter.",
+        },
+    )
+    assert outcome.status is ComponentStatus.OK
+    assert outcome.html == ('<div class="coda-prose"><p>Before.</p><p>After.</p></div>')
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Samples: {{ samples }}",
+        "{{ samples }} are included.",
+        "## {{ samples }}",
+        "**{{ samples }}**",
+        "`{{ samples }}`",
+        "```\n{{ samples }}\n```",
+    ],
+)
+def test_list_variables_in_inline_contexts_teach(tmp_path: Path, text: str) -> None:
+    with pytest.raises(ValueError, match="'samples' resolved to a list"):
+        _render(
+            _store(tmp_path, '{"samples": ["S1", "S2"]}'),
+            {"artifact": "org.example.stats", "text": text},
+        )
+
+
+@pytest.mark.parametrize(
+    ("item", "kind"),
+    [
+        (None, "null"),
+        ({"name": "S1"}, "an object"),
+        (["S1"], "a list"),
+    ],
+)
+def test_non_scalar_list_items_teach(
+    tmp_path: Path, item: JsonValue, kind: str
+) -> None:
+    with pytest.raises(ValueError) as exc_info:
+        _render(
+            _store(tmp_path, json.dumps({"items": [item]})),
+            {"artifact": "org.example.stats", "text": "{{ items }}"},
+        )
+
+    message = str(exc_info.value)
+    assert "'items[0]'" in message
+    assert f"resolved to {kind}" in message
