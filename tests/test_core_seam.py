@@ -296,3 +296,119 @@ def test_core_components_render_through_the_cli(tmp_path: Path) -> None:
     assert page.count("coda-table__copy-check") == 4
     assert page.count("coda-table__copy--copied") == 5
     assert page.count("coda-table__sr") == 3
+
+
+def test_plain_and_decorated_tables_render_together_through_cli(
+    tmp_path: Path,
+) -> None:
+    """Both adapters share enhancement assets and preserve complete data."""
+    manifest = _write_bundle(tmp_path)
+
+    # Source precision, negative magnitudes, and missing cells exercise
+    # the decoration and original-value metadata through the real CLI.
+    (tmp_path / "samples.tsv").write_text(
+        "sample_id\tdepth\tstatus\n"
+        "S1\t10.125\tpassed\n"
+        "S2\t-20.875\tfailed\n"
+        "S3\t\tpending\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    layout = tmp_path / "mixed-layout.yaml"
+    layout.write_text(
+        f'schema_version: "{LAYOUT_SCHEMA_VERSION}"\n'
+        + """\
+title: Mixed table seam
+tabs:
+  - title: Tables
+    components:
+      - id: core.table
+        title: Plain baseline
+        parameters:
+          artifact: org.example.samples
+          columns: [sample_id, depth]
+      - id: core.decorated_table
+        title: Decorated comparison
+        parameters:
+          artifact: org.example.samples
+          columns: [sample_id, depth]
+          decoration: bar
+          decorate_columns: [depth]
+          decoration_max: 20
+          color: success
+          round_digits: 1
+          max_visible_rows: 1
+          copy_rows: visible
+          caption: Rounded display with original source values retained.
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+    output = tmp_path / "mixed-report.html"
+
+    main(["build", str(manifest), str(layout), "-o", str(output)])
+
+    page = output.read_text(encoding="utf-8")
+
+    # Both registered adapters reach the written page as CARD components.
+    assert '<article class="coda-card" data-component="core.table">' in page
+    assert '<article class="coda-card" data-component="core.decorated_table">' in page
+    assert "<h3>Plain baseline</h3>" in page
+    assert "<h3>Decorated comparison</h3>" in page
+    assert page.count('<div class="coda-table__viewport">') == 2
+
+    # A one-row viewport never truncates the source rows at build time.
+    rows = table_rows(page)
+    assert len(rows) == 6
+    assert ("S1", "10.125") in rows
+    assert ("S2", "-20.875") in rows
+    assert ("S1", "10.1") in rows
+    assert ("S2", "-20.9") in rows
+    assert rows.count(("S3", "")) == 2
+    assert 'data-copy-rows="visible" data-max-visible-rows="1"' in page
+
+    # Only the two non-missing numeric cells receive overlays.
+    assert page.count('class="coda-table__decoration"') == 2
+    assert page.count('class="coda-table__decorated coda-table__decorated--bar"') == 2
+    assert "--coda-table-fraction: 0.50625;" in page
+    assert "--coda-table-fraction: 1;" in page
+    assert "--coda-table-color: var(--coda-success);" in page
+
+    # Sorting and copying retain source values despite display rounding.
+    assert page.count('data-raw="10.125" data-sort-rank="1"') == 2
+    assert page.count('data-raw="-20.875" data-sort-rank="0"') == 2
+    assert page.count('data-raw="" data-missing="true"') == 2
+    assert "Rounded display with original source values retained." in page
+
+    # Each component contributes its shared assets once. The merged
+    # script therefore contains two copies of the table implementation.
+    assert page.count("/* core.table */") == 1
+    assert page.count("/* core.decorated_table */") == 1
+    assert page.count("// core.table") == 1
+    assert page.count("// core.decorated_table") == 1
+    assert page.count('var HIDDEN = "coda-table--filtered";') == 2
+
+    # Pin the guard and its ordering in each shipped implementation.
+    # This is a source contract, not a browser execution test.
+    guard = 'if (root.getAttribute("data-coda-table-enhanced") === "true")'
+    marker = 'root.setAttribute("data-coda-table-enhanced", "true");'
+    listener = 'button.addEventListener("click", function () {'
+
+    assert page.count(guard) == 2
+    assert page.count(marker) == 2
+    assert page.count(listener) == 3
+
+    implementations = page.split('var HIDDEN = "coda-table--filtered";')[1:]
+    assert len(implementations) == 2
+    for implementation in implementations:
+        assert (
+            implementation.index(guard)
+            < implementation.index(marker)
+            < implementation.index(listener)
+        )
+
+    # Both components carry print suppression for the shared overlay.
+    assert (
+        page.count(".coda-table__decoration {\n    display: none !important;\n  }") == 2
+    )
