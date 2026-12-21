@@ -60,3 +60,6 @@ Inspection checklist
 * Inspect the diagnostics ledger for unexpected failures.
 * Inspect ``build/manifest.json`` for complete and failed verification
   records, family expansion, and checksums.
+* On Decorated tables, compare bar and heatmap decoration, column/row/table
+  normalization, explicit maxima, missing and negative values, rounded
+  display, original-value copying, and light/dark theme switching.

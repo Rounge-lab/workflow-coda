@@ -35,6 +35,17 @@ artifacts:
       header: true
       min_rows: 12
 
+  - file: decoration.tsv
+    id: decoration
+    type: org.example.decoration
+    format: core.tabular
+    schema_version: "1.0"
+    criteria:
+      sep: "\t"
+      header: true
+      columns: [sample_id, depth, completeness, score, note]
+      min_rows: 6
+
   - file: counts.tsv
     id: counts
     type: org.example.counts

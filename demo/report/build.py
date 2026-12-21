@@ -124,6 +124,18 @@ def main() -> None:
         for row in range(1, 13)
     )
     write_text("wide_table.tsv", wide_buffer.getvalue())
+    # Decoration fixture: different numeric ranges, negative values,
+    # zeros, missing cells, and source precision retained for copying.
+    write_text(
+        "decoration.tsv",
+        "sample_id\tdepth\tcompleteness\tscore\tnote\n"
+        "D01\t10.125\t25\t-5\tNegative score uses absolute magnitude.\n"
+        "D02\t20.875\t50\t10\tCompare column and row scales.\n"
+        "D03\t40.250\t100\t20\tLargest ordinary values.\n"
+        "D04\t0\t0\t0\tZero values have no visible magnitude.\n"
+        "D05\t\t75\t\tMissing depth and score have no decoration.\n"
+        "D06\t80.500\t125\t-40\tExceeds explicit maxima; decoration clamps.\n",
+    )
     write_text(
         "counts.tsv",
         "\tA\tB\nS1\t9\t100\nS2\t10\t3\nS3\t2\t45\n",

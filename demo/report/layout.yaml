@@ -379,6 +379,165 @@ tabs:
             One rendered column accepts one ratio and occupies the full
             table width. Numeric sorting should still work.
 
+  - title: Decorated tables
+    components:
+      - id: core.markdown
+        title: Decoration inspection guide
+        parameters:
+          text: |
+            All tables below read the same six source rows. Decorations
+            are supplemental magnitude cues; the displayed number remains
+            the data, including its sign.
+
+            ## Values and colors
+
+            - Compare the plain baseline with the decorated tables.
+            - Negative scores use absolute magnitude, but retain their
+              minus signs in displayed and copied text.
+            - D04 contains zeros: decoration should have zero extent.
+            - D05 has missing depth and score: neither should be decorated.
+            - Switch between light and dark appearance. Colors must follow
+              the active theme without rebuilding.
+            - Text must remain readable over bars and heatmap shading.
+
+            ## Normalization
+
+            - Column scale compares values within each decorated column.
+              D06 is the maximum in every numeric column.
+            - Row scale compares the decorated values within each row.
+              Completeness is the largest magnitude in every nonzero row.
+            - Table scale compares all decorated values together.
+              D06 completeness, 125, is the overall maximum.
+            - Explicit maxima clamp decoration at full extent; they must
+              not clamp or rewrite displayed or copied numbers.
+            - Sorting and filtering must not recalculate the scale:
+              normalization is computed from the complete table at build time.
+
+            ## Controls, rounding, and print
+
+            - Sort, filter for D05, clear the filter, and copy each table.
+            - The rounded example changes display text only. Copy must
+              retain source values such as 10.125, 40.250, and 80.500.
+            - In the restricted viewport, all six rows remain reachable.
+              Visible copying uses the current viewport.
+            - Disable JavaScript if practical: decorations and all rows
+              remain available, while enhancement controls disappear.
+            - In print preview, decoration disappears and complete table
+              content remains. Filter-hidden and scrolled-off rows print.
+
+      - id: core.table
+        title: Plain baseline — original source formatting
+        parameters:
+          artifact: org.example.decoration
+          caption: |
+            No rounding or decoration. Compare displayed and copied source
+            text with the decorated examples below.
+
+      - id: core.decorated_table
+        title: Bars — automatic column scale
+        parameters:
+          artifact: org.example.decoration
+          decoration: bar
+          decoration_scale: column
+          caption: |
+            Numeric columns are selected automatically. Each column uses
+            its own maximum; depth, completeness, and score use successive
+            series colors.
+
+      - id: core.decorated_table
+        title: Bars — row scale
+        parameters:
+          artifact: org.example.decoration
+          decoration: bar
+          decorate_columns: [depth, completeness, score]
+          decoration_scale: row
+          caption: |
+            Each row compares its three numeric magnitudes. Completeness
+            is the largest in every nonzero row.
+
+      - id: core.decorated_table
+        title: Bars — table scale
+        parameters:
+          artifact: org.example.decoration
+          decoration: bar
+          decorate_columns: [depth, completeness, score]
+          decoration_scale: table
+          caption: |
+            One maximum across all decorated cells: 125. Only D06
+            completeness reaches full extent.
+
+      - id: core.decorated_table
+        title: Bars — explicit maxima and color override
+        parameters:
+          artifact: org.example.decoration
+          decoration: bar
+          decorate_columns: [depth, completeness, score]
+          decoration_max:
+            depth: 40
+            completeness: 100
+            score: 20
+          color: series
+          column_colors:
+            completeness: success
+          caption: |
+            D06 exceeds every explicit maximum and clamps visually.
+            Completeness uses success; overriding it must not shift the
+            palette position assigned to score.
+
+      - id: core.decorated_table
+        title: Heatmap — shared color and table scale
+        parameters:
+          artifact: org.example.decoration
+          decoration: heatmap
+          decorate_columns: [depth, completeness, score]
+          decoration_scale: table
+          caption: |
+            Default heatmap color is series-1 for all decorated columns.
+            D06 completeness has the strongest shading.
+
+      - id: core.decorated_table
+        title: Heatmap — selected columns and semantic colors
+        parameters:
+          artifact: org.example.decoration
+          columns: [sample_id, completeness, score, depth]
+          decoration: heatmap
+          decorate_columns: [completeness, score]
+          decoration_scale: column
+          color: primary
+          column_colors:
+            score: warning
+          caption: |
+            Completeness uses primary and score uses warning. Depth remains
+            visible but undecorated; note is omitted.
+
+      - id: core.decorated_table
+        title: Rounded display — original values retained for copy
+        parameters:
+          artifact: org.example.decoration
+          columns: [sample_id, depth, completeness, score]
+          decoration: bar
+          round_digits: 1
+          decoration_max: 100
+          caption: |
+            All decorated columns use an explicit maximum of 100.
+            Display rounds to one decimal; copying retains original
+            precision and formatting.
+
+      - id: core.decorated_table
+        title: Decorated restricted viewport — visible copy
+        parameters:
+          artifact: org.example.decoration
+          columns: [sample_id, depth, completeness, score, note]
+          column_widths: [1, 1, 1, 1, 4]
+          max_visible_rows: 3
+          copy_rows: visible
+          decoration: bar
+          decoration_scale: column
+          caption: |
+            Three-row viewport with wrapped notes. Scroll to D06, sort,
+            filter, and copy visible rows. Decoration must remain attached
+            to the correct cells.
+
   - title: Charts
     components:
       - id: core.markdown
