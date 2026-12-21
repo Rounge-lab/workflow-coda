@@ -43,6 +43,7 @@ from workflow_coda.components import (
 )
 from workflow_coda.context import RenderContext
 from workflow_coda.core.assets import read_core_asset
+from workflow_coda.core.decorated_table import render_decorated_table
 from workflow_coda.core.table import render_table
 from workflow_coda.errors import ArtifactReadError
 from workflow_coda.icons import IconLibrary, IconSource
@@ -1259,3 +1260,129 @@ def test_legacy_markup_helpers_delegate_to_shared_markup(
 
     assert _sort_icons_html(context) == sort_icons_html(context)
     assert _controls_bar(context) == controls_bar(context)
+
+
+def _decorated_html(
+    context: RenderContext,
+    parameters: ComponentParameters,
+) -> str:
+    outcome = render_decorated_table(context, _info(), parameters)
+    assert outcome.status is ComponentStatus.OK
+    assert outcome.html is not None
+    return outcome.html
+
+
+def test_decorated_table_preserves_complete_source_rows(
+    tmp_path: Path,
+) -> None:
+    body = _decorated_html(
+        _context(_write_bundle(tmp_path)),
+        _table(),
+    )
+
+    assert table_rows(body) == [
+        ("S1", "30.5", "passed"),
+        ("S2", "0", "failed"),
+        ("S3", "12.25", "passed"),
+    ]
+    assert body.count('class="coda-table__decoration"') == 3
+    assert "coda-table__decorated--bar" in body
+    assert 'data-raw="30.5" data-sort-rank="2"' in body
+
+
+def test_decorated_table_heatmap_and_column_selection(
+    tmp_path: Path,
+) -> None:
+    body = _decorated_html(
+        _context(_write_bundle(tmp_path)),
+        _table(
+            {
+                "columns": ["status", "depth"],
+                "decoration": "heatmap",
+                "decorate_columns": ["depth"],
+                "color": "success",
+            }
+        ),
+    )
+
+    assert table_rows(body) == [
+        ("passed", "30.5"),
+        ("failed", "0"),
+        ("passed", "12.25"),
+    ]
+    assert body.count('class="coda-table__decoration"') == 3
+    assert "coda-table__decorated--heatmap" in body
+    assert "var(--coda-success)" in body
+
+
+def test_decorated_table_shape_errors_precede_unavailable_data(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path, status="failed"))
+
+    with pytest.raises(
+        ValueError,
+        match="core.decorated_table: 'decoration'",
+    ):
+        render_decorated_table(
+            context,
+            _info(),
+            _table({"decoration": "invalid"}),
+        )
+
+    with pytest.raises(
+        ValueError,
+        match="core.decorated_table: parameter 'max_visible_rows'",
+    ):
+        render_decorated_table(
+            context,
+            _info(),
+            _table({"max_visible_rows": 0}),
+        )
+
+
+def test_decorated_table_preserves_unavailable_outcome(
+    tmp_path: Path,
+) -> None:
+    # Empty icons prove the unavailable path never loads markup chrome.
+    context = RenderContext(
+        store=_write_bundle(tmp_path, status="failed"),
+        theme=DEFAULT_THEME_PAIR,
+    )
+
+    outcome = render_decorated_table(context, _info(), _table())
+
+    assert outcome.status is ComponentStatus.UNAVAILABLE
+    assert outcome.message is not None
+    assert "declared with status 'failed'" in outcome.message
+
+
+def test_decorated_table_membership_error_names_component(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(
+        ValueError,
+        match="core.decorated_table: 'decorate_columns'",
+    ):
+        render_decorated_table(
+            _context(_write_bundle(tmp_path)),
+            _info(),
+            _table({"decorate_columns": ["absent"]}),
+        )
+
+
+def test_decorated_table_missing_cells_have_no_overlay(
+    tmp_path: Path,
+) -> None:
+    body = _decorated_html(
+        _context(
+            _write_bundle(
+                tmp_path,
+                content="sample\tdepth\nS1\t10\nS2\t\n",
+            )
+        ),
+        _table(),
+    )
+
+    assert body.count('class="coda-table__decoration"') == 1
+    assert 'data-raw="" data-missing="true"' in body

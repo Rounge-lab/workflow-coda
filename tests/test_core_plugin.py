@@ -8,6 +8,7 @@ per-module test files (test_core_kpi.py, test_core_table.py)."""
 from importlib import metadata
 
 from workflow_coda.components import ComponentChrome
+from workflow_coda.core.decorated_table import render_decorated_table
 from workflow_coda.core.kpi import render_kpi
 from workflow_coda.core.plugin import get_plugin
 from workflow_coda.core.table import render_table
@@ -28,7 +29,7 @@ def test_core_plugin_identity() -> None:
     # The icon declaration: core ships the framework's icon set
     # through the same optional field third-party plugins use.
     assert plugin.metadata.icons_package == "workflow_coda.core"
-    assert len(plugin.components) == 5
+    assert len(plugin.components) == 6
     kpi = plugin.components[0]
     assert kpi.id == "core.kpi"
     assert kpi.title == "Key metric"
@@ -65,6 +66,14 @@ def test_core_plugin_identity() -> None:
     # feedback and the honest-both-ways messages, pinned here.
     assert "showFeedback" in table.js
     assert "Copied " in table.js
+    # Decorated table
+    decorated = plugin.components[5]
+    assert decorated.id == "core.decorated_table"
+    assert decorated.title == "Decorated table"
+    assert decorated.render is render_decorated_table
+    assert decorated.chrome is ComponentChrome.CARD
+    assert decorated.css == table.css
+    assert decorated.js == table.js
 
 
 def test_core_plugin_constructs_fresh_each_call() -> None:

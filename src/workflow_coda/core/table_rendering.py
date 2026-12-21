@@ -4,6 +4,8 @@ import html
 from dataclasses import dataclass, field
 
 from ..context import RenderContext
+from .table_decoration import TableDecoration
+from .table_decoration_rendering import decoration_styles
 from .table_markup import controls_bar, sort_icons_html
 from .table_parameters import TableValuePolicy
 from .table_values import (
@@ -29,6 +31,7 @@ class TablePolicy:
     caption: str | None = None
     max_visible_rows: int | None = None
     copy_rows: str = "all"
+    decoration: TableDecoration | None = None
 
 
 def table_html(
@@ -76,6 +79,19 @@ def table_html(
     )
     types = tuple(column_type(cells) for cells in column_values)
 
+    decoration = policy.decoration
+    styles = (
+        decoration_styles(
+            context,
+            tuple(column.label for column in columns),
+            types,
+            values,
+            decoration,
+        )
+        if decoration is not None
+        else {}
+    )
+
     # Equal source numbers receive equal ranks. Numeric columns with
     # missing values still get a rank for every non-missing value.
     ranks = tuple(
@@ -98,25 +114,45 @@ def table_html(
         for index, column in enumerate(columns)
     )
 
-    def cell_html(value: TableValue, index: int) -> str:
+    def cell_html(
+        value: TableValue,
+        row_index: int,
+        column_index: int,
+    ) -> str:
         attributes = f' data-raw="{html.escape(value.text, quote=True)}"'
         if value.missing:
             attributes += ' data-missing="true"'
-        elif types[index] == "numeric" and value.number is not None:
-            attributes += f' data-sort-rank="{ranks[index][value.number]}"'
+        elif types[column_index] == "numeric" and value.number is not None:
+            attributes += f' data-sort-rank="{ranks[column_index][value.number]}"'
+
+        decoration_html = ""
+        style = styles.get((row_index, column_index))
+        if style is not None and decoration is not None:
+            attributes += (
+                f' class="coda-table__decorated'
+                f' coda-table__decorated--{decoration.kind}"'
+                f' style="{html.escape(style, quote=True)}"'
+            )
+            decoration_html = (
+                '<span class="coda-table__decoration" aria-hidden="true"></span>'
+            )
 
         text = display_value(value, policy.values.round_digits)
         return (
             f"<td{attributes}>"
+            f"{decoration_html}"
             f'<span class="coda-table__value">{html.escape(text)}</span>'
             "</td>"
         )
 
     body = "".join(
         "<tr>"
-        + "".join(cell_html(value, index) for index, value in enumerate(row))
+        + "".join(
+            cell_html(value, row_index, column_index)
+            for column_index, value in enumerate(row)
+        )
         + "</tr>"
-        for row in values
+        for row_index, row in enumerate(values)
     )
 
     caption = (

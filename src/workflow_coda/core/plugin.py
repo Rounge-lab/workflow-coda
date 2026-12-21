@@ -20,6 +20,7 @@ from ..manifest import MANIFEST_SCHEMA_VERSION
 from ..plugins import ReportPlugin
 from .assets import read_core_asset
 from .chart import render_chart
+from .decorated_table import render_decorated_table
 from .kpi import render_kpi
 from .markdown import render_markdown
 from .notice import render_notice
@@ -97,6 +98,21 @@ _TABLE: Final[ReportComponent] = ReportComponent(
     js=_TABLE_JS,
 )
 """The core plugin's table component"""
+
+
+_DECORATED_TABLE: Final[ReportComponent] = ReportComponent(
+    id="core.decorated_table",
+    title="Decorated table",
+    description=(
+        "One complete artifact-backed table with supplemental "
+        "bar or heatmap magnitude decoration."
+    ),
+    render=render_decorated_table,
+    chrome=ComponentChrome.CARD,
+    css=_TABLE_CSS,
+    js=_TABLE_JS,
+)
+"""Complete tabular data with theme-responsive magnitude decoration."""
 
 
 _CHART: Final[ReportComponent] = ReportComponent(
@@ -183,6 +199,13 @@ def get_plugin() -> ReportPlugin:
             supported_schema_versions=frozenset({MANIFEST_SCHEMA_VERSION}),
             icons_package="workflow_coda.core",
         ),
-        components=(_KPI, _TABLE, _CHART, _MARKDOWN, _NOTICE),
+        components=(
+            _KPI,
+            _TABLE,
+            _CHART,
+            _MARKDOWN,
+            _NOTICE,
+            _DECORATED_TABLE,
+        ),
         artifact_verifiers=(TABULAR_VERIFIER,),
     )
