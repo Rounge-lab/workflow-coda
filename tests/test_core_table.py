@@ -32,6 +32,7 @@ from factories import (
     make_producer_payload,
     write_manifest_file,
 )
+from table_assertions import table_rows
 
 from workflow_coda.artifact_store import ArtifactStore, JsonValue
 from workflow_coda.components import (
@@ -378,7 +379,7 @@ def test_blank_lines_skip(tmp_path: Path) -> None:
     # Re-homed from the store suite: blank lines are not data.
     context = _context(_write_bundle(tmp_path, content="a\tb\n\nS1\tx\n\n"))
     html = _html(context, _table())
-    assert "<tbody><tr><td>S1</td><td>x</td></tr></tbody>" in html
+    assert table_rows(html) == [("S1", "x")]
 
 
 def test_crlf_line_endings_are_tolerated(tmp_path: Path) -> None:
@@ -387,7 +388,7 @@ def test_crlf_line_endings_are_tolerated(tmp_path: Path) -> None:
     # this test deliberately does not.)
     context = _context(_write_bundle(tmp_path, content="a\tb\nS1\tx\n", newline="\r\n"))
     html = _html(context, _table())
-    assert "<td>S1</td><td>x</td>" in html
+    assert table_rows(html) == [("S1", "x")]
     assert "\r" not in html
 
 
@@ -396,7 +397,7 @@ def test_quoted_cells_follow_the_csv_dialect(tmp_path: Path) -> None:
     # delimiter itself.
     context = _context(_write_bundle(tmp_path, content='a\tnote\nS1\t"a\tb"\n'))
     html = _html(context, _table())
-    assert "<td>a\tb</td>" in html
+    assert table_rows(html) == [("S1", "a\tb")]
 
 
 def test_uniform_wrong_sep_renders_one_column_until_declared(
@@ -413,7 +414,7 @@ def test_uniform_wrong_sep_renders_one_column_until_declared(
     assert 'data-key="sample,depth"' in misread
     fixed = _html(context, _table({"sep": ","}))
     assert 'data-key="sample"' in fixed
-    assert "<td>S1</td><td>30.5</td>" in fixed
+    assert table_rows(fixed) == [("S1", "30.5")]
 
 
 # ---------------------------------------------------------------------------
@@ -450,7 +451,11 @@ def test_columns_order_and_inclusion(tmp_path: Path) -> None:
     )
     assert html.index('data-key="status"') < html.index('data-key="sample_id"')
     assert 'data-key="depth"' not in html  # not selected, not shown
-    assert "<tr><td>passed</td><td>S1</td></tr>" in html
+    assert table_rows(html) == [
+        ("passed", "S1"),
+        ("failed", "S2"),
+        ("passed", "S3"),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -481,7 +486,10 @@ def test_blank_first_header_cell_declares_an_index(tmp_path: Path) -> None:
         '<th scope="col" data-key="depth" data-type="numeric">depth'
         '<span class="coda-table__sort-icon coda-table__sort-icon--idle">' in html
     )
-    assert "<tr><td>S1</td><td>A</td><td>30.5</td></tr>" in html
+    assert table_rows(html) == [
+        ("S1", "A", "30.5"),
+        ("S2", "B", "0"),
+    ]
 
 
 def test_index_column_stays_first_under_the_columns_policy(tmp_path: Path) -> None:
@@ -500,7 +508,10 @@ def test_index_column_stays_first_under_the_columns_policy(tmp_path: Path) -> No
         '<span class="coda-table__sort-icon coda-table__sort-icon--idle">' in html
     )
     assert html.index('data-key="depth"') < html.index('data-key="sample"')
-    assert "<tr><td>S1</td><td>30.5</td><td>A</td></tr>" in html
+    assert table_rows(html) == [
+        ("S1", "30.5", "A"),
+        ("S2", "0", "B"),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -530,7 +541,10 @@ def test_headerless_renders_positional_labels(tmp_path: Path) -> None:
         '<th scope="col" data-key="Column 3" data-type="text">Column 3'
         '<span class="coda-table__sort-icon coda-table__sort-icon--idle">' in html
     )
-    assert "<tr><td>S1</td><td>30.5</td><td>passed</td></tr>" in html
+    assert table_rows(html) == [
+        ("S1", "30.5", "passed"),
+        ("S2", "0", "failed"),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -560,9 +574,30 @@ def test_column_types_stamp_numeric_and_text(tmp_path: Path) -> None:
     )
 
 
+def test_cells_stamp_original_text_and_numeric_sort_ranks(
+    tmp_path: Path,
+) -> None:
+    context = _context(_write_bundle(tmp_path))
+    body = _html(context, _table())
+
+    assert ('<td data-raw="S1"><span class="coda-table__value">S1</span></td>') in body
+    assert (
+        '<td data-raw="30.5" data-sort-rank="2">'
+        '<span class="coda-table__value">30.5</span></td>'
+    ) in body
+    assert (
+        '<td data-raw="0" data-sort-rank="0">'
+        '<span class="coda-table__value">0</span></td>'
+    ) in body
+    assert (
+        '<td data-raw="12.25" data-sort-rank="1">'
+        '<span class="coda-table__value">12.25</span></td>'
+    ) in body
+
+
 def test_nan_and_inf_stamp_as_text(tmp_path: Path) -> None:
-    # In this domain they are words about data, not data.  Knowing
-    # shift (sort-state icons): same shift as the suite.
+    # nan is missing under the default vocabulary; inf remains
+    # non-numeric text, so the column still stamps as text.
     context = _context(
         _write_bundle(tmp_path, content="sample\tdepth\nS1\tnan\nS2\tinf\n")
     )
@@ -912,9 +947,11 @@ def test_table_presentation_defaults_preserve_existing_behavior(
     assert "coda-table--fixed-widths" not in body
     assert "<colgroup>" not in body
     assert '<div class="coda-table__viewport"><table>' in body
-    assert "<tr><td>S1</td><td>30.5</td><td>passed</td></tr>" in body
-    assert "<tr><td>S2</td><td>0</td><td>failed</td></tr>" in body
-    assert "<tr><td>S3</td><td>12.25</td><td>passed</td></tr>" in body
+    assert table_rows(body) == [
+        ("S1", "30.5", "passed"),
+        ("S2", "0", "failed"),
+        ("S3", "12.25", "passed"),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -942,7 +979,11 @@ def test_column_widths_follow_selected_column_order(tmp_path: Path) -> None:
     )
     assert body.index('data-key="status"') < body.index('data-key="sample_id"')
     assert 'data-key="depth"' not in body
-    assert "<tr><td>passed</td><td>S1</td></tr>" in body
+    assert table_rows(body) == [
+        ("passed", "S1"),
+        ("failed", "S2"),
+        ("passed", "S3"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -985,7 +1026,10 @@ def test_width_count_includes_the_retained_index(tmp_path: Path) -> None:
         '<colgroup><col style="width: 25%"><col style="width: 75%"></colgroup>' in body
     )
     assert body.index('data-key=""') < body.index('data-key="depth"')
-    assert "<tr><td>S1</td><td>30.5</td></tr>" in body
+    assert table_rows(body) == [
+        ("S1", "30.5"),
+        ("S2", "0"),
+    ]
 
 
 def test_headerless_tables_accept_positional_widths(tmp_path: Path) -> None:
@@ -998,7 +1042,10 @@ def test_headerless_tables_accept_positional_widths(tmp_path: Path) -> None:
         '<colgroup><col style="width: 75%"><col style="width: 25%"></colgroup>' in body
     )
     assert body.index('data-key="Column 1"') < body.index('data-key="Column 2"')
-    assert "<tr><td>S1</td><td>30.5</td></tr>" in body
+    assert table_rows(body) == [
+        ("S1", "30.5"),
+        ("S2", "0"),
+    ]
 
 
 def test_single_column_tables_accept_one_width_ratio(tmp_path: Path) -> None:
@@ -1008,7 +1055,11 @@ def test_single_column_tables_accept_one_width_ratio(tmp_path: Path) -> None:
         _table({"columns": ["depth"], "column_widths": [2]}),
     )
     assert '<colgroup><col style="width: 100%"></colgroup>' in body
-    assert "<tr><td>30.5</td></tr>" in body
+    assert table_rows(body) == [
+        ("30.5",),
+        ("0",),
+        ("12.25",),
+    ]
 
 
 def test_width_normalization_avoids_sum_overflow(tmp_path: Path) -> None:
@@ -1046,10 +1097,11 @@ def test_row_limit_ships_every_row_without_inline_clipping(
         ' data-max-visible-rows="1">'
     )
     assert '<div class="coda-table__viewport"><table>' in body
-    assert body.count("<tr><td>") == 3
-    assert "<tr><td>S1</td><td>30.5</td><td>passed</td></tr>" in body
-    assert "<tr><td>S2</td><td>0</td><td>failed</td></tr>" in body
-    assert "<tr><td>S3</td><td>12.25</td><td>passed</td></tr>" in body
+    assert table_rows(body) == [
+        ("S1", "30.5", "passed"),
+        ("S2", "0", "failed"),
+        ("S3", "12.25", "passed"),
+    ]
     assert "max-height" not in body
     assert "overflow" not in body
     assert "coda-table__viewport--scrolling" not in body
@@ -1063,7 +1115,7 @@ def test_visible_copy_policy_is_allowed_without_a_row_limit(
     body = _html(context, _table({"copy_rows": "visible"}))
     assert body.startswith('<div class="coda-table" data-copy-rows="visible">')
     assert "data-max-visible-rows" not in body
-    assert body.count("<tr><td>") == 3
+    assert len(table_rows(body)) == 3
 
 
 def test_row_limit_accepts_a_header_only_table(tmp_path: Path) -> None:

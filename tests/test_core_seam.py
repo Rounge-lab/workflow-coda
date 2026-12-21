@@ -26,6 +26,7 @@ from factories import (
     make_producer_payload,
     write_manifest_file,
 )
+from table_assertions import table_rows
 
 from workflow_coda.cli import main
 from workflow_coda.layout import LAYOUT_SCHEMA_VERSION
@@ -207,9 +208,11 @@ def test_core_components_render_through_the_cli(tmp_path: Path) -> None:
         '<col style="width: 66.6666666667%"></colgroup>' in page
     )
     # The row limit is enhancement metadata, never build-time truncation.
-    assert "<tr><td>passed</td><td>S1</td></tr>" in page
-    assert "<tr><td>failed</td><td>S2</td></tr>" in page
-    assert "<tr><td>passed</td><td>S3</td></tr>" in page
+    # Cell attributes and presentation spans do not change row content.
+    rows = table_rows(page)
+    assert ("passed", "S1") in rows
+    assert ("failed", "S2") in rows
+    assert ("passed", "S3") in rows
     assert "<h3>Sample status</h3>" in page  # the placement's resolved title
     assert "<h3>Table</h3>" in page  # the untitled placement: the declaration default
     # Knowing shift (sort-state icons): was — the two header cells

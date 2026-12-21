@@ -82,6 +82,11 @@ from ..components import (
 from ..context import RenderContext
 from ..errors import ArtifactReadError, ArtifactUnavailableError
 from .parameters import _optional_bool, _optional_text, _required_text, _sep_from
+from .table_parameters import (
+    TABLE_VALUE_PARAMETERS,
+    TableValuePolicy,
+    parse_table_value_policy,
+)
 
 _FORMAT: Final[str] = "core.tabular"
 """The tabular file format this component reads — the core plugin's
@@ -89,17 +94,20 @@ namespaced format, declared in the manifest as ``format:
 core.tabular``: a claim whose grammar lives in the core package,
 interpreted by this component and ``core.chart`` alike."""
 
-_TABLE_PARAMETERS: Final[frozenset[str]] = frozenset(
-    {
-        "artifact",
-        "caption",
-        "columns",
-        "column_widths",
-        "copy_rows",
-        "header",
-        "max_visible_rows",
-        "sep",
-    }
+_TABLE_PARAMETERS: Final[frozenset[str]] = (
+    frozenset(
+        {
+            "artifact",
+            "caption",
+            "columns",
+            "column_widths",
+            "copy_rows",
+            "header",
+            "max_visible_rows",
+            "sep",
+        }
+    )
+    | TABLE_VALUE_PARAMETERS
 )
 """core.table's accepted parameter vocabulary: the closed set
 :func:`_parse_spec` reads, for the unknown-key teaching."""
@@ -214,6 +222,7 @@ class _TableSpec:
     column_widths: tuple[float, ...] | None
     max_visible_rows: int | None
     copy_rows: str
+    values: TableValuePolicy = TableValuePolicy()
 
 
 def _parse_spec(parameters: ComponentParameters) -> _TableSpec:
@@ -228,6 +237,7 @@ def _parse_spec(parameters: ComponentParameters) -> _TableSpec:
         column_widths=_column_widths_from(parameters),
         max_visible_rows=_max_visible_rows_from(parameters),
         copy_rows=_copy_rows_from(parameters),
+        values=parse_table_value_policy("core.table", parameters),
     )
     if spec.columns is not None and not spec.header:
         raise ValueError(
@@ -603,10 +613,26 @@ def render_table(
         parsed = _read_table(context, spec)
     except ArtifactUnavailableError as e:
         return RenderedComponent.unavailable(str(e))
+
+    # Local import avoids a module cycle while the shared renderer
+    # still uses this module's internal control helpers.
+    from .table_rendering import TableColumn, TablePolicy, table_html
+
     rendered = _apply_columns(parsed, spec)
     column_group = _column_group(rendered, spec)
-    sort_icons = _sort_icons_html(context)
-    controls_bar = _controls_bar(context)
+
     return RenderedComponent.from_html(
-        _assemble_markup(rendered, spec, sort_icons, controls_bar, column_group)
+        table_html(
+            context,
+            tuple(TableColumn(label) for label in rendered.labels),
+            rendered.rows,
+            policy=TablePolicy(
+                values=spec.values,
+                caption=spec.caption,
+                max_visible_rows=spec.max_visible_rows,
+                copy_rows=spec.copy_rows,
+            ),
+            column_group=column_group,
+            fixed_widths=spec.column_widths is not None,
+        )
     )
