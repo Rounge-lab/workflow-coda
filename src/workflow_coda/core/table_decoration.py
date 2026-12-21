@@ -24,6 +24,7 @@ class TableDecoration:
 
     None for columns selects eligible numeric columns automatically.
     Column maxima and colors are immutable name/value pairs.
+    Row maxima use zero-based rendered row indices and require row scale.
     Color references are resolved against the theme by the renderer.
     """
 
@@ -34,6 +35,7 @@ class TableDecoration:
     column_maxima: tuple[tuple[str, Decimal], ...] = ()
     color: str = "series"
     column_colors: tuple[tuple[str, str], ...] = ()
+    row_maxima: tuple[tuple[int, Decimal], ...] = ()
 
 
 def _positive_maximum(

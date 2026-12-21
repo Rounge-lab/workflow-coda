@@ -172,3 +172,94 @@ def test_print_suppresses_visual_overlay() -> None:
     assert (
         ".coda-table__decoration {\n    display: none !important;\n  }"
     ) in print_rules
+
+
+def test_row_maximum_preserves_mixed_count_and_percentage_scales(
+    tmp_path: Path,
+) -> None:
+    styles = decoration_styles(
+        _context(tmp_path),
+        ("a", "b"),
+        ("numeric", "numeric"),
+        _values((("1", "3"), ("25", "75"))),
+        TableDecoration(
+            scale="row",
+            row_maxima=((1, Decimal("100")),),
+        ),
+    )
+
+    assert "--coda-table-fraction: 0.333333;" in styles[0, 0]
+    assert "--coda-table-fraction: 1;" in styles[0, 1]
+    assert "--coda-table-fraction: 0.25;" in styles[1, 0]
+    assert "--coda-table-fraction: 0.75;" in styles[1, 1]
+
+
+def test_row_maximum_overrides_scalar_maximum(tmp_path: Path) -> None:
+    styles = decoration_styles(
+        _context(tmp_path),
+        ("a",),
+        ("numeric",),
+        _values((("10",), ("10",))),
+        TableDecoration(
+            scale="row",
+            maximum=Decimal("20"),
+            row_maxima=((1, Decimal("100")),),
+        ),
+    )
+
+    assert "--coda-table-fraction: 0.5;" in styles[0, 0]
+    assert "--coda-table-fraction: 0.1;" in styles[1, 0]
+
+
+def test_row_maximum_allows_missing_percentage_row(tmp_path: Path) -> None:
+    styles = decoration_styles(
+        _context(tmp_path),
+        ("a", "b"),
+        ("numeric", "numeric"),
+        _values((("0", "0"), ("NA", "NA"))),
+        TableDecoration(
+            scale="row",
+            row_maxima=((1, Decimal("100")),),
+        ),
+    )
+
+    assert "--coda-table-fraction: 0;" in styles[0, 0]
+    assert "--coda-table-fraction: 0;" in styles[0, 1]
+    assert (1, 0) not in styles
+    assert (1, 1) not in styles
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        TableDecoration(row_maxima=((0, Decimal("100")),)),
+        TableDecoration(
+            scale="row",
+            row_maxima=((0, Decimal("100")),),
+            column_maxima=(("a", Decimal("100")),),
+        ),
+        TableDecoration(scale="row", row_maxima=((True, Decimal("100")),)),
+        TableDecoration(scale="row", row_maxima=((-1, Decimal("100")),)),
+        TableDecoration(scale="row", row_maxima=((2, Decimal("100")),)),
+        TableDecoration(
+            scale="row",
+            row_maxima=((0, Decimal("100")), (0, Decimal("50"))),
+        ),
+        TableDecoration(scale="row", row_maxima=((0, Decimal("0")),)),
+        TableDecoration(scale="row", row_maxima=((0, Decimal("-1")),)),
+        TableDecoration(scale="row", row_maxima=((0, Decimal("Infinity")),)),
+        TableDecoration(scale="row", row_maxima=((0, Decimal("NaN")),)),
+    ],
+)
+def test_invalid_row_maxima_teach(
+    tmp_path: Path,
+    policy: TableDecoration,
+) -> None:
+    with pytest.raises(ValueError, match="table: row"):
+        decoration_styles(
+            _context(tmp_path),
+            ("a",),
+            ("numeric",),
+            _values((("1",), ("2",))),
+            policy,
+        )

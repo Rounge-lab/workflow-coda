@@ -107,6 +107,37 @@ def _automatic_maxima(
     return maxima
 
 
+def _row_maxima(
+    policy: TableDecoration,
+    row_count: int,
+) -> dict[int, Decimal]:
+    """Validate explicit scales against complete rendered row positions."""
+    if policy.row_maxima and policy.scale != "row":
+        raise ValueError("table: row maxima require 'row' decoration scale")
+    if policy.row_maxima and policy.column_maxima:
+        raise ValueError("table: row and column maxima cannot be combined")
+
+    maxima: dict[int, Decimal] = {}
+    for index, maximum in policy.row_maxima:
+        if (
+            isinstance(index, bool)
+            or not isinstance(index, int)
+            or not 0 <= index < row_count
+        ):
+            raise ValueError(
+                "table: row maxima must use integer row indices "
+                f"from 0 to {row_count - 1}, got {index!r}"
+            )
+        if index in maxima:
+            raise ValueError(f"table: row maxima name row {index} twice")
+        if not isinstance(maximum, Decimal) or not maximum.is_finite() or maximum <= 0:
+            raise ValueError(
+                "table: row maxima must be positive, finite Decimal values"
+            )
+        maxima[index] = maximum
+    return maxima
+
+
 def _fraction(magnitude: Decimal, maximum: Decimal) -> str:
     """Return a bounded CSS fraction without converting source numbers to float."""
     if maximum == 0 or magnitude == 0:
@@ -150,6 +181,7 @@ def decoration_styles(
     colors = _column_colors(context, labels, selected, policy)
     magnitudes = _magnitudes(values, selected)
     automatic = _automatic_maxima(magnitudes, policy.scale)
+    row_overrides = _row_maxima(policy, len(values))
     overrides = dict(policy.column_maxima)
 
     explicit = tuple(overrides.values())
@@ -167,7 +199,9 @@ def decoration_styles(
             if policy.scale == "row"
             else 0
         )
-        maximum = overrides.get(labels[column_index])
+        maximum = row_overrides.get(row_index)
+        if maximum is None:
+            maximum = overrides.get(labels[column_index])
         if maximum is None:
             maximum = policy.maximum if policy.maximum is not None else automatic[key]
         fraction = _fraction(magnitude, maximum)
