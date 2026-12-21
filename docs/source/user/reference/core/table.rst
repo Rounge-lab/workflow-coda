@@ -30,7 +30,7 @@ Placing it
 
 .. code-block:: yaml
 
-   schema_version: "0.4.0"
+   schema_version: "0.5.0"
    title: Sample QC
    tabs:
      - title: Samples
@@ -122,14 +122,77 @@ close, the nearest match.
      - no
      - non-empty string
      - Author prose, rendered under the table.
+   * - ``round_digits``
+     - no — default ``null``
+     - non-negative integer or ``null``
+     - Round numeric display text to this many decimal places.
+       Omitted or ``null`` preserves source formatting.
+       Sorting and copying retain original values.
+   * - ``na_values``
+     - no — default ``[]``
+     - list of strings
+     - Additional source tokens classified as missing values.
+       An empty list is allowed. Copying retains original source text.
+   * - ``keep_default_na``
+     - no — default ``true``
+     - boolean
+     - Include the built-in missing-value vocabulary alongside
+       ``na_values``. Set ``false`` to disable built-in tokens.
+       Whitespace-only fields are always missing.
 
-The honest-data split, as throughout: the rows and the header are
-data — read verbatim, cells escaped and never reinterpreted; the
-producer's own formatting is data.  ``sep`` and ``header`` are
-shape policy, ``columns`` presentation policy, ``caption``
-authorship.  Placement keys — ``title``, ``on_unavailable`` — live
-at the placement level, never inside ``parameters:``; a key nested
-by accident teaches the move.
+The honest-data split, as throughout: source rows and header text
+are data, preserved verbatim and escaped in markup. Numeric
+inference supplies sorting metadata; optional rounding changes
+display text only. Copying retains original source cell text,
+including its formatting and whitespace.
+
+``sep`` and ``header`` are shape policy, ``columns`` and widths are
+presentation policy, and ``caption`` is authorship. Placement keys —
+``title`` and ``on_unavailable`` — live at the placement level,
+never inside ``parameters:``; a key nested by accident teaches
+the move.
+
+Numeric display and missing values
+----------------------------------
+
+Without ``round_digits``, cells display their original source text.
+With rounding enabled, finite numeric cells receive rounded display
+text; source text remains available for copying.
+
+.. code-block:: yaml
+
+   - id: core.table
+     title: Rounded depth
+     parameters:
+       artifact: org.example.samples
+       columns: [sample_id, depth]
+       round_digits: 1
+
+Sorting is independent of display rounding. The build computes
+numeric sort ranks from original Decimal values, so distinct values
+that round to the same displayed number still sort by their original
+values. Equal numeric values receive equal ranks.
+
+Whitespace-only fields are always missing values. By default, the
+built-in missing-value vocabulary is also enabled. ``na_values``
+adds custom tokens; ``keep_default_na: false`` disables the built-in
+tokens without disabling whitespace-only missing fields.
+
+Missing cells sort after non-missing cells in both directions.
+Classifying a cell as missing does not erase or rewrite its original
+text for copying.
+
+.. code-block:: yaml
+
+   - id: core.table
+     title: Custom missing values
+     parameters:
+       artifact: org.example.samples
+       na_values: ["Unavailable", "Not reported"]
+       keep_default_na: false
+
+For supplemental magnitude cues, see
+:doc:`core.decorated_table <decorated-table>`.
 
 Column widths and scrolling
 ---------------------------
@@ -181,8 +244,10 @@ own namespaced file format — ``format: core.tabular`` in the
 manifest.  The format is a claim, not a service: the store hands
 the reader checksum-verified UTF-8 text and parses nothing.  The
 format is decoupled from any one component, the way ``json`` is:
-``core.chart`` (:doc:`chart`) reads the same format and plots it —
-one format, two readers, the grammar living in the core plugin
+``core.decorated_table`` (:doc:`decorated-table`) reads the same
+format with supplemental magnitude decoration, and ``core.chart``
+(:doc:`chart`) plots it — one format, multiple readers, the grammar
+living in the core plugin
 (the format value space is documented in
 :doc:`../schemas/index`).
 
@@ -206,22 +271,24 @@ page's script marks the document scripted, so nothing looks
 interactive that is not.
 
 * **Sort** is a three-state cycle per column: ascending, descending,
-  then the original file order — the authored order is always one
-  click away.  Numeric columns sort by value, text by
-  ``localeCompare``, per the column's build-time type stamp; empty
-  cells sink to the bottom in both directions.  The stamp rides
-  each header as ``data-type``: ``numeric`` when the column has data
-  and every non-empty cell parses as a finite number, else ``text``
-  — ``nan`` and ``inf`` read as text, words about data rather than
-  data. State is announced on the ``th`` through ``aria-sort`` — the
-  single announced channel.
+  then original file order — the authored order is always one click
+  away. Numeric columns sort using ranks computed at build time
+  from original Decimal values; text columns use ``localeCompare``.
+  Missing cells sink to the bottom in both directions.
+
+  Each header carries a ``data-type`` stamp: ``numeric`` when the column has
+  numeric data and every non-missing cell is a finite number, otherwise
+  ``text``.  Non-finite values are not numeric data. Depending on the effective
+  missing-value vocabulary, they are classified as missing or text.  Sort state
+  is announced on the ``th`` through ``aria-sort``.
 * **Filter** is a case-insensitive substring match across each
-  row's cells; matching rows hide by class and are never deleted,
+  row's displayed cells; non-matching rows hide by class and are never deleted,
   so clearing the filter restores the table exactly.  The field is
   named through its ``aria-label``, with the framework's filter
   icon as a decorative prefix.
-* **Copy** exports post-``columns`` columns in current sort order
-  as TSV through ``navigator.clipboard``, cells quoted per the
+* **Copy** exports original source text for post-``columns`` columns
+  in current sort order as TSV through ``navigator.clipboard``,
+  cells quoted per the
   ``csv`` dialect. By default, ``copy_rows: all`` exports every
   filter-matching row, including rows outside the scroll viewport.
   ``copy_rows: visible`` exports only filter-matching rows

@@ -10,6 +10,12 @@ The verifier checks artifact shape and optional pipeline promises.
 Presentation choices, such as column order and selection for display,
 belong to the component rather than the verifier.
 
+Numeric display rounding, missing-value interpretation for presentation,
+and bar or heatmap decoration are component policies. The verifier does
+not validate decoration eligibility or normalization; those choices belong
+to :doc:`core.table <table>` and
+:doc:`core.decorated_table <decorated-table>`.
+
 The core plugin declares this verifier. It is available when the
 plugin is loaded and supports the manifest schema version being
 written. This differs from the unconditional
