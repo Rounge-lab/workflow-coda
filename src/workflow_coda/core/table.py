@@ -27,9 +27,9 @@ parses under the placement's ``sep``.
 
 The parameter grammar follows the honest-data law:
 
-* the *rows and the header* are data: read from the artifact
-  verbatim, cells escaped and never reinterpreted — the producer's
-  own formatting is data;
+* the *rows and the header* are data: source cell text is preserved
+  verbatim and escaped in markup; numeric inference supplies sorting
+  metadata, while optional rounding changes display text only;
 * ``sep`` and ``header`` are policy: the author's reading of the
   file's shape — the field delimiter (one character, default the
   tab) and whether the first row is a header (the default; a row of
@@ -82,11 +82,13 @@ from ..components import (
 from ..context import RenderContext
 from ..errors import ArtifactReadError, ArtifactUnavailableError
 from .parameters import _optional_bool, _optional_text, _required_text, _sep_from
+from .table_markup import controls_bar, sort_icons_html
 from .table_parameters import (
     TABLE_VALUE_PARAMETERS,
     TableValuePolicy,
     parse_table_value_policy,
 )
+from .table_rendering import TableColumn, TablePolicy, table_html
 
 _FORMAT: Final[str] = "core.tabular"
 """The tabular file format this component reads — the core plugin's
@@ -518,72 +520,14 @@ def _assemble_markup(
     )
 
 
-_SORT_ICONS: Final[dict[str, str]] = {
-    "idle": "core-table",
-    "ascending": "core-ascending",
-    "descending": "core-descending",
-}
-"""The sort-state icons by state: the framework's own shipped
-icons, stamped beside every column label.  The state keys ride the
-stamped spans' classes, and the stylesheet shows the one span that
-matches the column's ``aria-sort`` — the state channel the page's
-script owns."""
-
-
 def _sort_icons_html(context: RenderContext) -> str:
-    """The sort-state icon spans, one per state, stamped beside
-    every column label.
-
-    Loads the three shipped icons through the build's icon library
-    — the same sanitized, cached, namespaced door every plugin's
-    icons ride — and wraps each in its state's span.  All three
-    ship in the markup, display-none until the page is scripted:
-    the icons are the sort affordance's chrome, and a reader
-    without scripting loses nothing by their silence.
-    """
-    return "".join(
-        f'<span class="coda-table__sort-icon coda-table__sort-icon--{state}">'
-        f"{context.icons.load(name).markup}</span>"
-        for state, name in _SORT_ICONS.items()
-    )
+    """Compatibility wrapper for plugins using the old private helper."""
+    return sort_icons_html(context)
 
 
 def _controls_bar(context: RenderContext) -> str:
-    """The controls bar, iconed: the filter field with its permanent
-    decorative prefix and the square copy button — chrome,
-    display-none until the page is scripted.
-
-    The filter's icon rides a wrapper span, always shown: it names
-    the control's purpose beside its aria-label, not a placeholder
-    that empties as the reader types.  The copy button is square —
-    its height the filter field's own, its width its height — and
-    both of its faces ship at build time: the copy icon it shows and
-    the framework's check icon its success state swaps in, by class,
-    never by DOM mutation.  The success count rides a visually
-    hidden live region — the visible feedback is the check icon
-    alone — and a refusal shows its message as text in the visible
-    live region: honest both ways, on both channels.  All three
-    icons load through the build's library: the same sanitized,
-    cached door as the sort states.
-    """
-    filter_icon = context.icons.load("core-filter").markup
-    copy_icon = context.icons.load("core-copy").markup
-    check_icon = context.icons.load("core-check").markup
-    return (
-        '<div class="coda-table__controls">'
-        '<span class="coda-table__filter-wrap">'
-        '<input type="search" class="coda-table__filter" aria-label="Filter rows">'
-        f'<span class="coda-table__filter-icon">{filter_icon}</span>'
-        "</span>"
-        '<button type="button" class="coda-table__copy" aria-label="Copy as TSV">'
-        f'<span class="coda-table__copy-icon">{copy_icon}</span>'
-        f'<span class="coda-table__copy-check">{check_icon}</span>'
-        '<span class="coda-table__copy-feedback" aria-live="polite"></span>'
-        '<span class="coda-table__copy-count coda-table__sr" aria-live="polite">'
-        "</span>"
-        "</button>"
-        "</div>"
-    )
+    """Compatibility wrapper for plugins using the old private helper."""
+    return controls_bar(context)
 
 
 def render_table(
@@ -591,32 +535,21 @@ def render_table(
     _info: PlacementInfo,
     parameters: ComponentParameters,
 ) -> RenderedComponent:
-    """Render one table: data from the store, shape policy from the
-    layout, presentation stamped at build time — the body alone,
-    because core.table is a CARD component and the framework paints
-    the card, the placement's resolved title included.
+    """Render one complete artifact-backed table inside CARD chrome.
 
-    The orchestrator only sequences the stories: parse the
-    placement's parameters (:func:`_parse_spec`), read and parse the
-    artifact under the placement's ``sep`` (:func:`_read_table`),
-    load the table's icons (:func:`_sort_icons_html` and
-    :func:`_controls_bar` — after the unavailable conversion, so an
-    unavailable placement stays unavailable), apply the ``columns``
-    policy (:func:`_apply_columns`), and assemble the complete markup
-    (:func:`_assemble_markup`), column types and icon chrome
-    included.  Each helper owns its own errors; missing data
-    converts to an unavailable notice here, where the outcome
-    vocabulary lives.
+    Validate parameters before artifact access, convert missing data
+    to an unavailable outcome, apply column and width policies, and
+    delegate HTML generation to the public shared renderer.
+
+    Source text remains available for copying. Numeric inference,
+    sort ranks, and optional display rounding are computed by the
+    shared renderer. Icons load only after unavailable conversion.
     """
     spec = _parse_spec(parameters)
     try:
         parsed = _read_table(context, spec)
     except ArtifactUnavailableError as e:
         return RenderedComponent.unavailable(str(e))
-
-    # Local import avoids a module cycle while the shared renderer
-    # still uses this module's internal control helpers.
-    from .table_rendering import TableColumn, TablePolicy, table_html
 
     rendered = _apply_columns(parsed, spec)
     column_group = _column_group(rendered, spec)

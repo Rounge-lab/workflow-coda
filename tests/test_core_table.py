@@ -1241,3 +1241,21 @@ def test_copy_source_respects_filter_and_declared_viewport_policy() -> None:
     assert 'copyButton.setAttribute("aria-label", copyLabel);' in js
     assert 'copyButton.setAttribute("title", copyLabel);' in js
     assert 'showFeedback("Copied " + count + " rows", true);' in js
+
+
+def test_legacy_markup_helpers_delegate_to_shared_markup(
+    tmp_path: Path,
+) -> None:
+    from workflow_coda.core.table import (
+        _controls_bar,
+        _sort_icons_html,
+    )
+    from workflow_coda.core.table_markup import (
+        controls_bar,
+        sort_icons_html,
+    )
+
+    context = _context(_write_bundle(tmp_path))
+
+    assert _sort_icons_html(context) == sort_icons_html(context)
+    assert _controls_bar(context) == controls_bar(context)

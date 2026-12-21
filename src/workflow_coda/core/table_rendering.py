@@ -4,10 +4,7 @@ import html
 from dataclasses import dataclass, field
 
 from ..context import RenderContext
-from .table import (
-    _controls_bar,
-    _sort_icons_html,
-)
+from .table_markup import controls_bar, sort_icons_html
 from .table_parameters import TableValuePolicy
 from .table_values import (
     TableValue,
@@ -93,7 +90,7 @@ def table_html(
         for index, cells in enumerate(column_values)
     )
 
-    icons = _sort_icons_html(context)
+    icons = sort_icons_html(context)
     headers = "".join(
         f'<th scope="col" data-key="{html.escape(column.label, quote=True)}"'
         f' data-type="{types[index]}">'
@@ -136,7 +133,7 @@ def table_html(
     return (
         f'<div class="{classes}" data-copy-rows="{policy.copy_rows}"'
         f"{limit_attribute}>"
-        f"{_controls_bar(context)}"
+        f"{controls_bar(context)}"
         '<div class="coda-table__viewport">'
         f"<table>{column_group}<thead><tr>{headers}</tr></thead>"
         f"<tbody>{body}</tbody></table>"
