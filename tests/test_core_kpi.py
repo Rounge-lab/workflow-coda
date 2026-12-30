@@ -282,14 +282,28 @@ def test_missing_key_renders_unavailable(tmp_path: Path) -> None:
     assert "carries no key" in _unavailable_message(context, _kpi({"key": "samples.z"}))
 
 
+@pytest.mark.parametrize("key", ["nothing", "samples.nothing"])
+def test_null_value_renders_unavailable(tmp_path: Path, key: str) -> None:
+    # A defined key with a null value is unavailable data, not an
+    # authoring error, at any depth.
+    content: JsonValue = {
+        "nothing": None,
+        "samples": {"nothing": None},
+    }
+    context = _context(_write_bundle(tmp_path, content=content))
+    message = _unavailable_message(context, _kpi({"key": key}))
+    assert f"key {key!r}" in message
+    assert "has a null value" in message
+
+
 # ---------------------------------------------------------------------------
 # Value-dependent judgments: the data's shape, taught where the data is
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("key", ["samples", "flag", "nothing"])
+@pytest.mark.parametrize("key", ["samples", "flag"])
 def test_key_must_name_a_scalar(tmp_path: Path, key: str) -> None:
-    # Dicts, booleans, and null exist but are not headline numbers;
+    # Dicts and booleans exist but are not headline numbers;
     # pointing 'key' at them is an authoring mistake.
     context = _context(_write_bundle(tmp_path))
     with pytest.raises(ValueError, match="does not name a scalar"):

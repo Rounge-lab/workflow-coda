@@ -219,9 +219,11 @@ def _lookup_scalar(
 ) -> str | int | float:
     """The scalar at a dotted key path, teaching on the way down.
 
-    A path that does not exist raises :class:`ArtifactUnavailableError`
-    — missing data is a fact about the run.  A path that exists but
-    lands on a non-scalar is an authoring error: a ``ValueError``
+    A path that does not exist raises :class:`ArtifactUnavailableError`.
+    A path that does not exist or has a null value raises
+    :class:`ArtifactUnavailableError`.
+    Missing data is a fact about the run.  A path that exists but
+    lands on another non-scalar is an authoring error: a ``ValueError``
     naming what was found instead.
     """
     node: JsonValue = payload
@@ -235,6 +237,10 @@ def _lookup_scalar(
             )
         walked.append(segment)
         node = node[segment]
+    if node is None:
+        raise ArtifactUnavailableError(
+            f"core.kpi: key {key!r} in artifact {artifact_label} has a null value"
+        )
     if isinstance(node, bool) or not isinstance(node, (str, int, float)):
         raise ValueError(
             f"core.kpi: key {key!r} in artifact {artifact_label} does not "
