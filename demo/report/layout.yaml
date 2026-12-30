@@ -141,6 +141,13 @@ tabs:
                 notice: {above: 5}
               caption: Danger-colored plate.
 
+      - id: core.kpi
+        title: "Empty value"
+        parameters:
+          artifact: org.example.stats
+          key: empty
+          caption: "Existing key with null value. Should be notice."
+
   - title: Tables
     components:
       - id: core.notice

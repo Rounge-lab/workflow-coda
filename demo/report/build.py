@@ -53,6 +53,7 @@ def main() -> None:
                 "low": 4,
                 "verdict": "Review *literal stars* and <literal tags>.",
                 "nested": {"count": 4},
+                "empty": None,
             },
             indent=2,
         )
