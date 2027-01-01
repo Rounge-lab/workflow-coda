@@ -101,3 +101,37 @@ def test_invalid_round_digits(digits: object) -> None:
     # cast does not convert the value at runtime.
     with pytest.raises(ValueError, match="round_digits"):
         display_value(infer_value("1"), cast(int | None, digits))
+
+
+@pytest.mark.parametrize(
+    ("source", "round_digits", "expected"),
+    [
+        ("12", 3, "12"),
+        ("12.3", 3, "12.3"),
+        ("12.30", 3, "12.30"),
+        ("12.3000", 3, "12.300"),
+        ("12.3456", 2, "12.35"),
+        ("12.345", 2, "12.34"),  # Half-even rounding.
+        ("12.355", 2, "12.36"),
+        ("9.999", 2, "10.00"),  # Carry into the integer part.
+        ("12.3", 0, "12"),
+        ("-0.004", 2, "0.00"),
+        ("0", 3, "0"),
+        ("0.0", 3, "0.0"),
+        ("1.2e-3", 4, "0.0012"),
+        ("1.2e-3", 3, "0.001"),
+        ("1.2e3", 3, "1200"),
+        (" 12.3000 ", None, " 12.3000 "),
+        ("NA", 2, "NA"),
+        ("text", 2, "text"),
+    ],
+)
+def test_display_value_caps_decimal_places(
+    source: str,
+    round_digits: int | None,
+    expected: str,
+) -> None:
+    value = infer_value(source)
+
+    assert display_value(value, round_digits) == expected
+    assert value.text == source

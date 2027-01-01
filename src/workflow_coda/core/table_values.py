@@ -104,7 +104,8 @@ def display_value(
 ) -> str:
     """Optionally round numeric display using decimal half-even rounding.
 
-    Explicit rounding emits exactly the requested decimal places.
+    Explicit rounding emits at most the requested decimal places,
+    without exceeding the source number's decimal precision.
     Missing values and non-numeric text remain verbatim.
     """
     if round_digits is not None and (
@@ -118,7 +119,9 @@ def display_value(
         return value.text
 
     number = value.number
-    quantum = Decimal((0, (1,), -round_digits))
+    source_digits = max(0, -int(number.as_tuple().exponent))
+    display_digits = min(round_digits, source_digits)
+    quantum = Decimal((0, (1,), -display_digits))
 
     # Quantization may need more precision than the ambient decimal
     # context, especially for large integer source values.
@@ -129,7 +132,7 @@ def display_value(
                 number.adjusted() + 1,
                 1,
             )
-            + round_digits
+            + display_digits
             + 2
         )
         rounded = number.quantize(quantum, rounding=ROUND_HALF_EVEN)
@@ -138,4 +141,4 @@ def display_value(
     if rounded.is_zero():
         rounded = rounded.copy_abs()
 
-    return format(rounded, f".{round_digits}f")
+    return format(rounded, f".{display_digits}f")

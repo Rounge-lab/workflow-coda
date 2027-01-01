@@ -32,6 +32,7 @@ dev = [
     "pre-commit>=4.6",
     "pytest-cov",
     "pytest>=9",
+    "pytest-xdist>=3",
     "ruff>=0.16",
     "types-pyyaml",
 ]
